@@ -191,7 +191,7 @@ export class Renderer {
         const mine = t.side === 0;
         if (this.fx.textCount < 24 && (isTower || e.dmg >= 30)) {
           const col = isTower ? '#ffd34d' : mine ? '#ff8a8a' : '#ffffff';
-          this.fx.damage(e.x * this.cs, (e.y - t.r - 0.2) * this.cs, e.dmg, { color: col, crit: isTower });
+          this.fx.damage(e.x * this.cs, (e.y - t.r - 0.2) * this.cs, e.dmg, { color: col, crit: e.dmg >= 150 });
         }
         this.fx.hit(e.x * this.cs, e.y * this.cs, isTower ? '#e9e3cf' : '#ffe9a8');
         if (isTower) this.fx.shake(0.12);
@@ -370,12 +370,12 @@ export class Renderer {
     const card = CARDS[id];
     if (card.kind === 'spell') return;
     const z = this.zone(0, id);
-    const pulse = 0.14 + Math.sin(this.time * 5) * 0.04;
+    const pulse = 0.2 + Math.sin(this.time * 5) * 0.05;
     ctx.fillStyle = `rgba(255,255,255,${pulse})`;
     for (let y = 0; y < ARENA_H; y++) {
       for (let x = 0; x < ARENA_W; x++) if (z[y * ARENA_W + x]) ctx.fillRect(x + 0.03, y + 0.03, 0.94, 0.94);
     }
-    ctx.fillStyle = 'rgba(20,10,30,0.22)';
+    ctx.fillStyle = 'rgba(20,10,30,0.3)';
     for (let y = 0; y < ARENA_H; y++) {
       for (let x = 0; x < ARENA_W; x++) if (!z[y * ARENA_W + x]) ctx.fillRect(x, y, 1.01, 1.01);
     }

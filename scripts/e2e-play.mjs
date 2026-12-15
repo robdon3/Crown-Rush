@@ -82,7 +82,7 @@ function plan() {
   const C = {
     knight: 3, colossus: 5, bowmen: 3, bones: 3, wyrm: 4, bomber: 2, fireball: 4, cannon: 3, rats: 1, raider: 4,
   };
-  const foes = g.units.filter((u) => u.side === 1 && u.y > 13);
+  const foes = g.units.filter((u) => u.side === 1 && u.y > 11 && !u.building);
   const idx = (id) => hand.indexOf(id);
   const ok = (id) => idx(id) >= 0 && me.elixir >= C[id];
   const pick = (ids) => ids.find(ok);
@@ -93,10 +93,10 @@ function plan() {
     const id = pick(ids);
     if (id) {
       const spell = id === 'fireball';
-      return { i: idx(id), x: spell ? lead.x : lane + (lead.x < 9 ? 1.5 : -1.5), y: spell ? lead.y : Math.max(21.5, Math.min(26.5, lead.y + 2)) };
+      return { i: idx(id), x: spell ? lead.x : lane + (lead.x < 9 ? 1.5 : -1.5), y: spell ? lead.y : Math.max(20.5, Math.min(26.5, lead.y + 1.5)) };
     }
   }
-  if (me.elixir >= 7) {
+  if (me.elixir >= 6) {
     const lane = Math.random() < 0.5 ? 3.5 : 14.5;
     const id = pick(['colossus', 'knight', 'wyrm', 'raider', 'bones', 'bowmen']);
     if (id) return { i: idx(id), x: lane, y: id === 'colossus' ? 27 : 24 };
@@ -121,7 +121,7 @@ while (Date.now() - start < 420000) {
     if (wantShot) lastShot = state.t;
     await dragCard(p.i, p.x, p.y, wantShot);
   }
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(120);
 }
 await page.waitForTimeout(2600);
 await page.screenshot({ path: `${shots}/90-result.png` });

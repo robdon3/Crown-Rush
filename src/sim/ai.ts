@@ -14,12 +14,13 @@ interface Persona {
   punish: boolean;
   defendLead: number;
   reserve: number;
+  idle: number;
 }
 
 export const PERSONAS: Record<Difficulty, Persona> = {
-  easy: { react: [2.0, 3.2], errorRate: 0.4, placeJitter: 2.0, pushElixir: [4, 10], spellFactor: 3, smartSpell: false, punish: false, defendLead: -3, reserve: 0 },
-  normal: { react: [0.9, 1.5], errorRate: 0.15, placeJitter: 1.0, pushElixir: [6.5, 9], spellFactor: 1.5, smartSpell: true, punish: false, defendLead: 0, reserve: 1 },
-  hard: { react: [0.3, 0.5], errorRate: 0.03, placeJitter: 0.5, pushElixir: [6.5, 9], spellFactor: 1.2, smartSpell: true, punish: true, defendLead: 1, reserve: 2 },
+  easy: { react: [2.0, 3.2], errorRate: 0.4, placeJitter: 2.0, pushElixir: [4, 10], spellFactor: 3, smartSpell: false, punish: false, defendLead: -3, reserve: 0, idle: 0.4 },
+  normal: { react: [1.1, 1.8], errorRate: 0.25, placeJitter: 1.0, pushElixir: [6.5, 9], spellFactor: 1.5, smartSpell: true, punish: false, defendLead: -1, reserve: 1, idle: 0.2 },
+  hard: { react: [0.3, 0.5], errorRate: 0.03, placeJitter: 0.5, pushElixir: [6.5, 9], spellFactor: 1.2, smartSpell: true, punish: true, defendLead: 1, reserve: 2, idle: 0.02 },
 };
 
 // How well row-card answers the column threat, 0..1. This is what the AI "knows" like a human player would.
@@ -84,6 +85,7 @@ export class AI {
   update(v: View) {
     if (v.over || v.t < this.nextThink) return;
     this.nextThink = v.t + this.rng.range(...this.p.react);
+    if (this.rng.next() < this.p.idle) return;
     if (this.think(v)) this.nextThink += this.rng.range(0.25, 0.6);
   }
 
