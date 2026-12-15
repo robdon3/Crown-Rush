@@ -56,6 +56,47 @@ function resize() {
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 100));
 
+/** Phone browsers: block pinch / double-tap zoom so the game canvas cannot get stuck zoomed-in. */
+(function preventBrowserZoom() {
+  const block = (e: Event) => e.preventDefault();
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend'] as const) {
+    document.addEventListener(ev, block, { passive: false });
+  }
+  let lastTouchEnd = 0;
+  document.addEventListener(
+    'touchend',
+    (e) => {
+      const now = performance.now();
+      if (now - lastTouchEnd < 350) e.preventDefault();
+      lastTouchEnd = now;
+    },
+    { passive: false },
+  );
+  document.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches.length > 1) e.preventDefault();
+    },
+    { passive: false },
+  );
+  // If a browser still zooms, snap visual viewport back on next interaction.
+  const vv = window.visualViewport;
+  if (vv) {
+    const resetZoom = () => {
+      if (Math.abs(vv.scale - 1) < 0.01) return;
+      const el = document.documentElement;
+      el.style.transform = 'scale(1)';
+      el.style.transformOrigin = '0 0';
+      requestAnimationFrame(() => {
+        el.style.transform = '';
+        el.style.transformOrigin = '';
+      });
+    };
+    vv.addEventListener('resize', resetZoom);
+    vv.addEventListener('scroll', resetZoom);
+  }
+})();
+
 function fmt(s: number) {
   s = Math.max(0, Math.ceil(s));
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -154,6 +195,16 @@ function snap(card: CardId, x: number, y: number) {
   return { x: Math.floor(x) + 0.5, y: Math.floor(y) + 0.5 };
 }
 
+/** Grid-snap, then soft-snap to the river edge when the drop is only barely illegal. */
+function resolveDrop(card: CardId, x: number, y: number): { x: number; y: number; valid: boolean } {
+  const s = snap(card, x, y);
+  if (!game) return { ...s, valid: false };
+  if (game.canDeploy(0, s.x, s.y, card)) return { ...s, valid: true };
+  const soft = game.resolveDeploy(0, s.x, s.y, card);
+  if (soft) return { x: soft.x, y: soft.y, valid: true };
+  return { ...s, valid: false };
+}
+
 function setPreview(i: number, clientX: number, clientY: number, touch: boolean) {
   if (!game) return;
   const card = game.players[0].hand[i];
@@ -162,10 +213,9 @@ function setPreview(i: number, clientX: number, clientY: number, touch: boolean)
     renderer.preview = null;
     return;
   }
-  const s = snap(card, w.x, w.y);
-  const valid = game.canDeploy(0, s.x, s.y, card);
+  const s = resolveDrop(card, w.x, w.y);
   const affordable = game.players[0].elixir >= CARDS[card].cost - 1e-6;
-  renderer.preview = { card, x: s.x, y: s.y, valid, affordable } as Preview;
+  renderer.preview = { card, x: s.x, y: s.y, valid: s.valid, affordable } as Preview;
 }
 
 function beginHold(i: number) {
@@ -182,8 +232,18 @@ function clearHold() {
 function tryPlay(i: number, x: number, y: number): boolean {
   if (!game || game.phase === 'ended') return false;
   const card = game.players[0].hand[i];
-  const s = snap(card, x, y);
+  const s = resolveDrop(card, x, y);
   if (playCooldown > 0) return false;
+  if (!s.valid) {
+    const el = cardEls[i];
+    el.classList.remove('deny');
+    void el.offsetWidth;
+    el.classList.add('deny');
+    haptics.play('tap');
+    say(CARDS[card].kind === 'spell' ? 'Out of bounds' : 'Deploy on your side of the river');
+    sfx.play('hit', { volume: 0.4 });
+    return false;
+  }
   const res = game.play(0, i, s.x, s.y);
   if (res === true) {
     playCooldown = 0.2;

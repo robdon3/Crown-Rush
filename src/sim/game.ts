@@ -267,6 +267,43 @@ export class Game {
     return false;
   }
 
+  /**
+   * If the intended drop is invalid only because it sits on/near the river
+   * (or slightly past it), snap to the closest legal tile on the player's
+   * own side of the river. Far-enemy / out-of-bounds drops still fail.
+   */
+  resolveDeploy(side: Side, x: number, y: number, card: CardId): { x: number; y: number } | null {
+    if (this.canDeploy(side, x, y, card)) return { x, y };
+    if (CARDS[card].kind === 'spell') return null;
+
+    const ownEdge = RIVER_Y + RIVER_HALF + 0.6;
+    const my = this.mirrorY(side, y);
+    // Only soft-snap when the intent is near the river band (not deep enemy territory).
+    if (my > ownEdge + 0.05 || my < RIVER_Y - RIVER_HALF - 3.5) return null;
+
+    const cx = Math.min(ARENA_W - 0.5, Math.max(0.5, Math.floor(x) + 0.5));
+    // First half-tile center strictly on the legal side of the river edge.
+    const edgeTileMy = Math.ceil(ownEdge - 0.5) + 0.5;
+    const candidates: { x: number; y: number }[] = [];
+    for (let dx = -2; dx <= 2; dx++) {
+      const tx = Math.min(ARENA_W - 0.5, Math.max(0.5, cx + dx));
+      const ty = this.mirrorY(side, edgeTileMy);
+      candidates.push({ x: tx, y: ty });
+      candidates.push({ x: tx, y: this.mirrorY(side, edgeTileMy + 1) });
+    }
+    let best: { x: number; y: number } | null = null;
+    let bestD = Infinity;
+    for (const c of candidates) {
+      if (!this.canDeploy(side, c.x, c.y, card)) continue;
+      const dd = (c.x - x) * (c.x - x) + (c.y - y) * (c.y - y);
+      if (dd < bestD) {
+        bestD = dd;
+        best = c;
+      }
+    }
+    return best;
+  }
+
   private blockedByTower(x: number, y: number) {
     for (const t of this.towers) {
       if (t.dead) continue;
@@ -532,10 +569,21 @@ export class Game {
     const d = u.def;
     const flags = { hitsAir: d.hitsAir, hitsGround: d.hitsGround, bldOnly: d.bldOnly };
     if (u.target && !this.valid(flags, u.side, u.target)) u.target = null;
-    if (u.target && u.target.kind === 'unit' && dist(u, u.target) - u.target.r > d.sight * 1.5) u.target = null;
-    const locked = u.target && u.target.kind === 'unit' && !(u.target as Unit).building;
-    if (locked && !d.bldOnly) return;
-    if (u.target && dist(u, u.target) - u.target.r <= d.range) return;
+
+    // Troop chase lock: keep current non-building unit until it dies or leaves a long leash.
+    if (u.target && u.target.kind === 'unit' && !(u.target as Unit).building) {
+      const leash = dist(u, u.target) - u.target.r - u.r;
+      if (leash > d.sight * 1.5) u.target = null;
+      else if (!d.bldOnly) return;
+    }
+
+    // Once in (or still within) attack reach, lock the current target.
+    // Edge-to-edge must include both radii — omitting u.r made melee units
+    // look "out of range" of a tower and retarget to a newly dropped defender.
+    // Slack matches fire() so tiny collision nudges don't break the lock;
+    // a real knockback that breaks attack distance still clears and retargets.
+    if (u.target && dist(u, u.target) - u.target.r - u.r <= d.range + 0.6) return;
+
     const near = this.nearest(u, u.side, flags, d.sight);
     if (near) {
       u.target = near;
