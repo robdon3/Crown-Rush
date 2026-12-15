@@ -1,0 +1,578 @@
+import { AI, Difficulty } from '../sim/ai';
+import { ALL_CARDS, ARENA_H, ARENA_W, CARDS, CardId, DEFAULT_DECK, DOUBLE_AT, ELIXIR_MAX, MATCH_TIME, OVERTIME, TICK } from '../sim/balance';
+import { Game, GameEvent } from '../sim/game';
+import { Rng } from '../sim/rng';
+import { cardIcon } from './art';
+import { haptics } from './haptics';
+import { Preview, Renderer } from './render';
+import { sfx } from './sfx';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const params = new URLSearchParams(location.search);
+const SPEED = Math.max(0.25, Math.min(20, Number(params.get('speed') ?? 1)));
+
+const AI_DECKS: CardId[][] = [
+  ['colossus', 'knight', 'bowmen', 'bomber', 'bones', 'fireball', 'wyrm', 'rats'],
+  ['raider', 'knight', 'rats', 'bomber', 'bowmen', 'fireball', 'wyrm', 'cannon'],
+  ['fireball', 'knight', 'bowmen', 'wyrm', 'raider', 'cannon', 'bones', 'colossus'],
+  ['colossus', 'wyrm', 'bowmen', 'cannon', 'bones', 'knight', 'rats', 'fireball'],
+];
+
+const canvas = $<HTMLCanvasElement>('arena');
+const renderer = new Renderer(canvas);
+
+let diff: Difficulty = (localStorage.getItem('cr.diff') as Difficulty) || 'normal';
+let game: Game | null = null;
+let ai: AI | null = null;
+let paused = false;
+let acc = 0;
+let matchSeed = 1;
+let endTimer = 0;
+let playCooldown = 0;
+let selected = -1;
+let cardEls: HTMLElement[] = [];
+let slotCards: (CardId | null)[] = [null, null, null, null];
+let lastNext: CardId | null = null;
+let lastWasFull = false;
+let lastTimeTxt = '';
+let wasDouble = false;
+let drag: { i: number; id: number; sx: number; sy: number; moved: boolean; touch: boolean } | null = null;
+let hover: { x: number; y: number; touch: boolean } | null = null;
+let hintTimer = 0;
+let myDeck: CardId[] = DEFAULT_DECK.slice();
+
+function resize() {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const topH = 48;
+  const bottomH = 168;
+  const availH = vh - topH - bottomH;
+  let aw = Math.min(vw, (availH * ARENA_W) / ARENA_H);
+  aw = Math.max(aw, Math.min(vw, 300));
+  const cw = Math.max(aw, Math.min(vw, 360));
+  document.documentElement.style.setProperty('--cw', Math.floor(cw) + 'px');
+  renderer.resize(Math.floor(aw));
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 100));
+
+function fmt(s: number) {
+  s = Math.max(0, Math.ceil(s));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function say(text: string, ms = 1400) {
+  const h = $('hint');
+  h.textContent = text;
+  h.classList.add('show');
+  hintTimer = ms / 1000;
+}
+
+function banner(text: string, color = '#fff') {
+  const b = $('banner');
+  b.textContent = text;
+  b.style.color = color;
+  b.classList.remove('show');
+  void b.offsetWidth;
+  b.classList.add('show');
+}
+
+function buildCardEl(card: CardId, mini = false): HTMLElement {
+  const def = CARDS[card];
+  const el = document.createElement('div');
+  el.className = 'card' + (mini ? ' mini' : '');
+  const cost = document.createElement('div');
+  cost.className = 'cost';
+  cost.textContent = String(def.cost);
+  el.appendChild(cost);
+  el.appendChild(cardIcon(card, mini ? 36 : 54));
+  if (!mini) {
+    const nm = document.createElement('div');
+    nm.className = 'nm';
+    nm.textContent = def.name;
+    el.appendChild(nm);
+    const m = document.createElement('div');
+    m.className = 'meter';
+    el.appendChild(m);
+  }
+  return el;
+}
+
+function setupHand() {
+  const hand = $('hand');
+  hand.innerHTML = '';
+  cardEls = [];
+  slotCards = [null, null, null, null];
+  for (let i = 0; i < 4; i++) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.dataset.slot = String(i);
+    el.addEventListener('pointerdown', (e) => onCardDown(e, i));
+    el.addEventListener('pointermove', onCardMove);
+    el.addEventListener('pointerup', onCardUp);
+    el.addEventListener('pointercancel', onCardCancel);
+    hand.appendChild(el);
+    cardEls.push(el);
+  }
+  lastNext = null;
+}
+
+function syncHand(initial = false) {
+  const p = game!.players[0];
+  for (let i = 0; i < 4; i++) {
+    const c = p.hand[i];
+    if (slotCards[i] !== c) {
+      slotCards[i] = c;
+      const fresh = buildCardEl(c);
+      const el = cardEls[i];
+      el.replaceChildren(...Array.from(fresh.childNodes));
+      if (!initial) {
+        el.classList.remove('deal');
+        void el.offsetWidth;
+        el.classList.add('deal');
+      }
+    }
+  }
+  if (lastNext !== p.next) {
+    lastNext = p.next;
+    const n = $('nextCard');
+    const fresh = buildCardEl(p.next, true);
+    n.replaceChildren(...Array.from(fresh.childNodes));
+  }
+}
+
+function toWorld(clientX: number, clientY: number, lift: number) {
+  const r = canvas.getBoundingClientRect();
+  const x = ((clientX - r.left) / r.width) * ARENA_W;
+  const y = ((clientY - lift - r.top) / r.height) * ARENA_H;
+  const inside = clientX >= r.left && clientX <= r.right && clientY - lift >= r.top && clientY - lift <= r.bottom;
+  return { x, y, inside };
+}
+
+function snap(card: CardId, x: number, y: number) {
+  if (CARDS[card].kind === 'spell') return { x: Math.round(x * 2) / 2, y: Math.round(y * 2) / 2 };
+  return { x: Math.floor(x) + 0.5, y: Math.floor(y) + 0.5 };
+}
+
+function setPreview(i: number, clientX: number, clientY: number, touch: boolean) {
+  if (!game) return;
+  const card = game.players[0].hand[i];
+  const w = toWorld(clientX, clientY, touch ? 56 : 0);
+  if (!w.inside) {
+    renderer.preview = null;
+    return;
+  }
+  const s = snap(card, w.x, w.y);
+  const valid = game.canDeploy(0, s.x, s.y, card);
+  const affordable = game.players[0].elixir >= CARDS[card].cost - 1e-6;
+  renderer.preview = { card, x: s.x, y: s.y, valid, affordable } as Preview;
+}
+
+function beginHold(i: number) {
+  if (!game) return;
+  renderer.holdCard = game.players[0].hand[i];
+  renderer.preview = null;
+}
+
+function clearHold() {
+  renderer.preview = null;
+  renderer.holdCard = null;
+}
+
+function tryPlay(i: number, x: number, y: number): boolean {
+  if (!game || game.phase === 'ended') return false;
+  const card = game.players[0].hand[i];
+  const s = snap(card, x, y);
+  if (playCooldown > 0) return false;
+  const res = game.play(0, i, s.x, s.y);
+  if (res === true) {
+    playCooldown = 0.2;
+    haptics.play(CARDS[card].kind === 'spell' ? 'spell' : 'deploy');
+    syncHand();
+    return true;
+  }
+  const el = cardEls[i];
+  el.classList.remove('deny');
+  void el.offsetWidth;
+  el.classList.add('deny');
+  haptics.play('tap');
+  if (res !== false && (res as any).reason === 'elixir') {
+    const eb = $('elixirBar');
+    eb.classList.remove('shake');
+    void eb.offsetWidth;
+    eb.classList.add('shake');
+    say('Not enough elixir');
+  } else {
+    say(CARDS[card].kind === 'spell' ? 'Out of bounds' : 'Deploy on your side of the river');
+  }
+  sfx.play('hit', { volume: 0.4 });
+  return false;
+}
+
+function onCardDown(e: PointerEvent, i: number) {
+  if (!game || game.phase === 'ended' || paused) return;
+  e.preventDefault();
+  sfx.unlock();
+  const el = cardEls[i];
+  el.setPointerCapture(e.pointerId);
+  drag = { i, id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false, touch: e.pointerType !== 'mouse' };
+  sfx.play('cardSelect');
+  haptics.play('select');
+  cardEls.forEach((c, k) => c.classList.toggle('sel', k === i && selected !== i));
+  beginHold(i);
+}
+
+function onCardMove(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.sx;
+  const dy = e.clientY - drag.sy;
+  if (!drag.moved && Math.hypot(dx, dy) > 10) {
+    drag.moved = true;
+    cardEls[drag.i].classList.add('drag');
+    cardEls[drag.i].classList.remove('sel');
+    selected = -1;
+  }
+  if (drag.moved) setPreview(drag.i, e.clientX, e.clientY, drag.touch);
+}
+
+function onCardUp(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.id || !game) return;
+  const d = drag;
+  drag = null;
+  const el = cardEls[d.i];
+  el.classList.remove('drag');
+  if (d.moved) {
+    const w = toWorld(e.clientX, e.clientY, d.touch ? 56 : 0);
+    if (w.inside) tryPlay(d.i, w.x, w.y);
+    clearHold();
+    selected = -1;
+    cardEls.forEach((c) => c.classList.remove('sel'));
+  } else {
+    if (selected === d.i) {
+      selected = -1;
+      clearHold();
+      el.classList.remove('sel');
+    } else {
+      selected = d.i;
+      cardEls.forEach((c, k) => c.classList.toggle('sel', k === d.i));
+      beginHold(d.i);
+      say('Tap the arena to deploy');
+    }
+  }
+}
+
+function onCardCancel(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.id) return;
+  cardEls[drag.i].classList.remove('drag');
+  drag = null;
+  clearHold();
+}
+
+canvas.addEventListener('pointermove', (e) => {
+  if (selected >= 0 && game) {
+    hover = { x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse' };
+    setPreview(selected, e.clientX, e.clientY, false);
+  }
+});
+canvas.addEventListener('pointerdown', (e) => {
+  if (selected < 0 || !game || paused) return;
+  e.preventDefault();
+  sfx.unlock();
+  const w = toWorld(e.clientX, e.clientY, 0);
+  if (!w.inside) return;
+  const i = selected;
+  const ok = tryPlay(i, w.x, w.y);
+  if (ok) {
+    selected = -1;
+    cardEls.forEach((c) => c.classList.remove('sel'));
+    clearHold();
+  }
+});
+canvas.addEventListener('pointerleave', () => {
+  if (selected >= 0) renderer.preview = null;
+});
+
+window.addEventListener('keydown', (e) => {
+  if (!game) return;
+  if (e.key >= '1' && e.key <= '4') {
+    const i = Number(e.key) - 1;
+    selected = selected === i ? -1 : i;
+    cardEls.forEach((c, k) => c.classList.toggle('sel', k === selected));
+    if (selected >= 0) beginHold(selected);
+    else clearHold();
+    sfx.play('cardSelect');
+  } else if (e.key === 'Escape') {
+    if (selected >= 0) {
+      selected = -1;
+      clearHold();
+      cardEls.forEach((c) => c.classList.remove('sel'));
+    } else togglePause();
+  } else if (e.key === 'p') togglePause();
+});
+
+function onGameEvent(e: GameEvent) {
+  renderer.onEvent(e);
+  const pan = (x: number) => (x / ARENA_W - 0.5) * 1.2;
+  switch (e.type) {
+    case 'deploy': {
+      if (e.card === 'fireball') {
+        sfx.play('cardSelect', { volume: 0.6 });
+        setTimeout(() => sfx.play('spell', { pan: pan(e.x) }), 420);
+      } else sfx.play('deploy', { pan: pan(e.x), volume: e.side === 0 ? 1 : 0.6 });
+      break;
+    }
+    case 'hit':
+      if (e.target.kind === 'tower') {
+        sfx.play('towerHit', { pan: pan(e.x), volume: 0.8 });
+        if (e.target.side === 0) haptics.play('towerHit');
+      } else if (!e.splash) sfx.play('hit', { pan: pan(e.x), volume: 0.5 });
+      break;
+    case 'tower': {
+      const mine = e.tower.side === 0;
+      sfx.play('towerDown');
+      sfx.play('crown');
+      haptics.play('towerDown');
+      const el = document.getElementById(mine ? 'foeCrowns' : 'meCrowns')!;
+      el.classList.remove('pop');
+      void el.offsetWidth;
+      el.classList.add('pop');
+      banner(e.tower.king ? (mine ? 'KING DOWN!' : 'KING DESTROYED!') : mine ? 'TOWER LOST!' : 'TOWER DESTROYED!', mine ? '#ff6a76' : '#ffd34d');
+      break;
+    }
+    case 'kingWake':
+      sfx.play('elixirReady', { volume: 0.5 });
+      break;
+    case 'phase':
+      if (e.phase === 'double') {
+        banner('DOUBLE ELIXIR!', '#ffb02e');
+        sfx.play('elixirReady');
+        haptics.play('select');
+      } else {
+        banner('OVERTIME!\nNext tower wins', '#ff6a76');
+        sfx.play('crown');
+      }
+      break;
+    case 'end': {
+      endTimer = 1.5;
+      renderer.hitstop = Math.max(renderer.hitstop, 0.3);
+      setTimeout(() => {
+        sfx.play(e.winner === 0 ? 'win' : e.winner === null ? 'crown' : 'lose');
+        haptics.play(e.winner === 0 ? 'win' : 'lose');
+      }, 500);
+      break;
+    }
+  }
+}
+
+function startMatch(seed?: number) {
+  matchSeed = seed ?? Math.floor(Math.random() * 1e9);
+  const rng = new Rng(matchSeed);
+  const aiDeck = rng.pick(AI_DECKS);
+  game = new Game({ seed: matchSeed, decks: [myDeck, aiDeck], onEvent: onGameEvent });
+  ai = new AI(1, diff, matchSeed);
+  paused = false;
+  acc = 0;
+  endTimer = 0;
+  selected = -1;
+  drag = null;
+  wasDouble = false;
+  lastWasFull = false;
+  lastTimeTxt = '';
+  renderer.reset(game);
+  setupHand();
+  syncHand(true);
+  $('menu').classList.remove('show');
+  $('result').classList.remove('show');
+  $('pause').classList.remove('show');
+  $('meCrowns').textContent = '0';
+  $('foeCrowns').textContent = '0';
+  resize();
+  banner('FIGHT!', '#fff');
+  say('Drag a card onto your side', 2600);
+  (window as any).__royale = { game, ai, renderer, diff };
+}
+
+function showMenu() {
+  game = null;
+  renderer.game = null;
+  $('result').classList.remove('show');
+  $('pause').classList.remove('show');
+  $('menu').classList.add('show');
+}
+
+function showResult() {
+  const g = game!;
+  const w = g.winner;
+  const t = $('resTitle');
+  t.textContent = w === 0 ? 'VICTORY' : w === null ? 'DRAW' : 'DEFEAT';
+  t.className = w === 0 ? 'win' : w === null ? 'draw' : 'lose';
+  const slots = (n: number, cls: string) => `<div class="rc ${cls}"><span>${cls === 'me' ? 'YOU' : 'ENEMY'}</span><div class="slots">${[0, 1, 2]
+    .map((i) => `<svg viewBox="-1.3 -1.1 2.6 2" class="${i < n ? 'on' : ''}" style="animation-delay:${0.3 + i * 0.25}s"><path d="M-1 .7L-1.1-.6-.5-.1 0-.9.5-.1 1.1-.6 1 .7z"/></svg>`)
+    .join('')}</div></div>`;
+  $('resCrowns').innerHTML = slots(g.players[0].crowns, 'me') + slots(g.players[1].crowns, 'foe');
+  const m = Math.floor(g.t / 60);
+  const s = Math.floor(g.t % 60);
+  const tiebreak = g.t >= MATCH_TIME + OVERTIME - 0.1 && g.players[0].crowns === g.players[1].crowns;
+  $('resStats').innerHTML = `<div><b>${g.players[0].crowns}-${g.players[1].crowns}</b>Crowns</div><div><b>${m}:${String(s).padStart(2, '0')}</b>${tiebreak ? 'Tiebreak: tower HP' : 'Match time'}</div><div><b>${Math.round(g.players[0].spent)}</b>Elixir spent</div>`;
+  $('result').classList.add('show');
+  renderer.fx.confetti(0, 0, 0);
+}
+
+function togglePause() {
+  if (!game || game.phase === 'ended') return;
+  paused = !paused;
+  $('pause').classList.toggle('show', paused);
+}
+
+function updateHud() {
+  const g = game;
+  if (!g) return;
+  const p = g.players[0];
+  const el = p.elixir;
+  $('elixirFill').style.width = (el / ELIXIR_MAX) * 100 + '%';
+  const eb = $('elixirBar');
+  eb.classList.toggle('double', g.doubleElixir);
+  const full = el >= ELIXIR_MAX - 0.01;
+  eb.classList.toggle('full', full);
+  if (full && !lastWasFull) sfx.play('elixirReady', { volume: 0.5 });
+  lastWasFull = full;
+  const v = Math.floor(el + 1e-6);
+  const ev = $('elixirVal');
+  if (ev.textContent !== String(v)) {
+    ev.textContent = String(v);
+    const n = $('elixirNum');
+    n.classList.remove('bump');
+    void n.offsetWidth;
+    n.classList.add('bump');
+  }
+  const hold = drag ? p.hand[drag.i] : selected >= 0 ? p.hand[selected] : null;
+  const cost = $('elixirCost');
+  if (hold) {
+    const c = CARDS[hold].cost;
+    const from = Math.max(0, el - c);
+    cost.style.opacity = '1';
+    cost.style.left = (from / ELIXIR_MAX) * 100 + '%';
+    cost.style.width = ((el - from) / ELIXIR_MAX) * 100 + '%';
+  } else cost.style.opacity = '0';
+  for (let i = 0; i < 4; i++) {
+    const c = CARDS[p.hand[i]];
+    const el2 = cardEls[i];
+    const ok = el >= c.cost - 1e-6;
+    el2.classList.toggle('poor', !ok);
+    const meter = el2.querySelector('.meter') as HTMLElement | null;
+    if (meter) meter.style.height = ok ? '0%' : Math.min(100, (1 - el / c.cost) * 100) + '%';
+  }
+  if (!g.doubleElixir !== !wasDouble) wasDouble = g.doubleElixir;
+  const tl = g.phase === 'overtime' ? g.timeLeft : Math.max(0, g.timeLeft);
+  const txt = fmt(tl);
+  if (txt !== lastTimeTxt) {
+    lastTimeTxt = txt;
+    $('time').textContent = txt;
+    if (tl <= 10 && tl > 0 && g.phase !== 'ended') sfx.play('cardSelect', { volume: 0.35 });
+  }
+  $('clock').classList.toggle('urgent', tl <= 10 && g.phase === 'regular');
+  $('phaseLabel').innerHTML = g.phase === 'overtime' ? 'Overtime' : g.doubleElixir ? 'Double elixir' : '&nbsp;';
+  if ($('meCrowns').textContent !== String(p.crowns)) $('meCrowns').textContent = String(p.crowns);
+  const fc = g.players[1].crowns;
+  if ($('foeCrowns').textContent !== String(fc)) $('foeCrowns').textContent = String(fc);
+}
+
+let last = performance.now();
+function frame(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (hintTimer > 0) {
+    hintTimer -= dt;
+    if (hintTimer <= 0) $('hint').classList.remove('show');
+  }
+  playCooldown = Math.max(0, playCooldown - dt);
+  const g = game;
+  if (g && !paused) {
+    if (g.phase !== 'ended') {
+      let ts = 1;
+      if (renderer.hitstop > 0) {
+        renderer.hitstop -= dt;
+        ts = 0.25;
+      }
+      acc += dt * SPEED * ts;
+      let steps = 0;
+      const maxSteps = Math.ceil(SPEED * 3) + 3;
+      while (acc >= TICK && steps < maxSteps && (g.phase as string) !== 'ended') {
+        ai!.update(g.view(1));
+        g.step(TICK);
+        acc -= TICK;
+        steps++;
+      }
+      if (acc > TICK * 4) acc = 0;
+    } else if (endTimer > 0) {
+      endTimer -= dt;
+      if (endTimer <= 0) showResult();
+    }
+    updateHud();
+    renderer.update(dt);
+    renderer.draw(Math.min(1, acc / TICK));
+  } else if (g) {
+    renderer.draw(Math.min(1, acc / TICK));
+  } else {
+    renderer.update(dt);
+    renderer.draw(0);
+  }
+  requestAnimationFrame(frame);
+}
+
+function wireMenu() {
+  const seg = $('diffRow');
+  const refresh = () => seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.diff === diff));
+  seg.querySelectorAll('button').forEach((b) =>
+    b.addEventListener('click', () => {
+      diff = (b as HTMLElement).dataset.diff as Difficulty;
+      localStorage.setItem('cr.diff', diff);
+      sfx.unlock();
+      sfx.play('cardSelect');
+      refresh();
+    }),
+  );
+  refresh();
+  const prev = $('deckPreview');
+  for (const c of myDeck) prev.appendChild(buildCardEl(c));
+  $('btnPlay').addEventListener('click', () => {
+    sfx.unlock();
+    sfx.play('crown', { volume: 0.7 });
+    startMatch();
+  });
+  $('btnRematch').addEventListener('click', () => {
+    sfx.play('cardSelect');
+    startMatch();
+  });
+  $('btnMenu').addEventListener('click', showMenu);
+  $('btnResume').addEventListener('click', togglePause);
+  $('btnQuit').addEventListener('click', () => {
+    paused = false;
+    showMenu();
+  });
+  $('btnPause').addEventListener('click', () => {
+    sfx.unlock();
+    togglePause();
+  });
+  const mute = $('btnMute');
+  const mi = () => (mute.innerHTML = sfx.isMuted ? '&#128263;' : '&#128266;');
+  mi();
+  mute.addEventListener('click', () => {
+    sfx.unlock();
+    sfx.toggleMute();
+    mi();
+  });
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && game && game.phase !== 'ended' && !paused) togglePause();
+});
+
+const dd = params.get('diff');
+if (dd === 'easy' || dd === 'normal' || dd === 'hard') diff = dd;
+wireMenu();
+resize();
+requestAnimationFrame(frame);
+if (params.get('autostart')) startMatch(Number(params.get('seed') ?? 0) || undefined);
+void ALL_CARDS;
+void DOUBLE_AT;
