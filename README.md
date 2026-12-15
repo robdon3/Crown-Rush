@@ -1,6 +1,6 @@
 # Crown Rush
 
-A mobile-first, real-time tower-battle card game in the spirit of Clash Royale. Single player vs an adaptive AI. TypeScript + canvas client, Next.js host (API + optional Postgres for skill persistence).
+A mobile-first, real-time tower-battle card game in the spirit of Clash Royale. Single player vs an adaptive AI. TypeScript + canvas client on a Next.js host (API + optional Postgres for skill persistence).
 
 ```bash
 npm install
