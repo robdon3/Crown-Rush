@@ -152,6 +152,8 @@ export interface GameOpts {
   decks: [CardId[], CardId[]];
   onEvent?: (e: GameEvent) => void;
   collectStats?: boolean;
+  /** Per-side starting elixir offset (clamped into [0, ELIXIR_MAX]). Used by DDA elixir bias. */
+  elixirBias?: [number, number];
 }
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -176,7 +178,11 @@ export class Game {
     this.rng = new Rng(opts.seed ?? 1);
     this.onEvent = opts.onEvent;
     if (opts.collectStats) this.stats = { played: {}, towerDmg: {}, valueKilled: {}, spent: {} };
-    this.players = [this.makePlayer(0, opts.decks[0]), this.makePlayer(1, opts.decks[1])];
+    const bias = opts.elixirBias ?? [0, 0];
+    this.players = [
+      this.makePlayer(0, opts.decks[0], bias[0]),
+      this.makePlayer(1, opts.decks[1], bias[1]),
+    ];
     for (const side of [0, 1] as Side[]) {
       const my = (y: number) => (side === 0 ? y : ARENA_H - y);
       TOWER_POS.princess.forEach((p, i) => this.towers.push(this.makeTower(side, false, p.x, my(p.y), i as 0 | 1, PRINCESS)));
@@ -184,11 +190,11 @@ export class Game {
     }
   }
 
-  private makePlayer(side: Side, deck: CardId[]): PlayerState {
+  private makePlayer(side: Side, deck: CardId[], elixirBias = 0): PlayerState {
     const d = this.rng.shuffle(deck.slice());
     return {
       side,
-      elixir: ELIXIR_START,
+      elixir: Math.max(0, Math.min(ELIXIR_MAX, ELIXIR_START + elixirBias)),
       spent: 0,
       hand: d.slice(0, 4),
       next: d[4],

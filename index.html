@@ -48,10 +48,10 @@
         <div class="menuBody">
           <div class="logo"><span class="logoCrown">&#9819;</span><h1>CROWN<br />RUSH</h1></div>
           <p class="tag">Drop cards. Win the lanes. Take their crowns.</p>
-          <div id="diffRow" class="seg">
-            <button data-diff="easy">Easy</button>
-            <button data-diff="normal">Normal</button>
-            <button data-diff="hard">Hard</button>
+          <div id="skillPanel" class="skillPanel">
+            <div class="skillLabel">Adaptive foe · skill <b id="skillRating">—</b></div>
+            <div id="skillBar" class="skillBar"><div id="skillFill"></div></div>
+            <p id="skillHint" class="skillHint">Difficulty adjusts to keep matches close.</p>
           </div>
           <button id="btnPlay" class="big">PLAY</button>
           <button id="btnDex" class="ghost">Card Dex / Deck</button>
@@ -80,6 +80,7 @@
           <div id="resTitle">VICTORY</div>
           <div id="resCrowns"></div>
           <div id="resStats"></div>
+          <div id="resSkill" class="resSkill"></div>
           <button id="btnRematch" class="big">REMATCH</button>
           <button id="btnMenu" class="ghost">Menu</button>
         </div>

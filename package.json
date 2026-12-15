@@ -3,20 +3,32 @@
   "version": "1.0.0",
   "description": "Mobile-first real-time tower battle card game vs AI",
   "scripts": {
-    "dev": "vite --host",
-    "build": "vite build",
-    "preview": "vite preview --host",
+    "dev": "next dev --hostname 0.0.0.0 --port 3000",
+    "build": "next build && node scripts/migrate.mjs",
+    "start": "next start --hostname 0.0.0.0 --port 3000",
     "typecheck": "tsc --noEmit",
     "sim": "tsx scripts/simulate.ts",
-    "verify": "tsx scripts/verify-fixes.ts && tsx scripts/verify-royale-round.ts"
+    "sim:dda": "tsx scripts/sim-dda.ts",
+    "verify": "tsx scripts/verify-fixes.ts && tsx scripts/verify-royale-round.ts",
+    "verify:db": "env -u DATABASE_URL tsx scripts/verify-db.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "playwright": "^1.66.0",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2",
+    "typescript": "^5.9.3",
     "vite": "^8.4.3"
   },
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "next": "^15.5.31",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
 }

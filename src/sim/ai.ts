@@ -1,26 +1,22 @@
 import { ARENA_H, CARDS, CardId, ELIXIR_MAX, ELIXIR_REGEN, ELIXIR_START, DOUBLE_AT } from './balance';
+import { PersonaContinuous, personaFromStrength } from './dda';
 import { Rng } from './rng';
 import { Side, View, ViewTower, ViewUnit } from './game';
 
+/** Legacy labels mapped onto continuous strength for sims / URL overrides. */
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
-interface Persona {
-  react: [number, number];
-  errorRate: number;
-  placeJitter: number;
-  pushElixir: [number, number];
-  spellFactor: number;
-  smartSpell: boolean;
-  punish: boolean;
-  defendLead: number;
-  reserve: number;
-  idle: number;
-}
+export const DIFF_STRENGTH: Record<Difficulty, number> = {
+  easy: 0.22,
+  normal: 0.55,
+  hard: 0.88,
+};
 
-export const PERSONAS: Record<Difficulty, Persona> = {
-  easy: { react: [2.0, 3.2], errorRate: 0.4, placeJitter: 2.0, pushElixir: [4, 10], spellFactor: 3, smartSpell: false, punish: false, defendLead: -3, reserve: 0, idle: 0.4 },
-  normal: { react: [1.1, 1.8], errorRate: 0.25, placeJitter: 1.0, pushElixir: [6.5, 9], spellFactor: 1.5, smartSpell: true, punish: false, defendLead: -1, reserve: 1, idle: 0.2 },
-  hard: { react: [0.3, 0.5], errorRate: 0.03, placeJitter: 0.5, pushElixir: [6.5, 9], spellFactor: 1.2, smartSpell: true, punish: true, defendLead: 1, reserve: 2, idle: 0.02 },
+/** @deprecated discrete personas kept for reference / old sim flags */
+export const PERSONAS: Record<Difficulty, PersonaContinuous> = {
+  easy: personaFromStrength(DIFF_STRENGTH.easy),
+  normal: personaFromStrength(DIFF_STRENGTH.normal),
+  hard: personaFromStrength(DIFF_STRENGTH.hard),
 };
 
 // How well row-card answers the column threat, 0..1. This is what the AI "knows" like a human player would.
@@ -39,24 +35,43 @@ interface FUnit extends ViewUnit {
   fy: number;
 }
 
+function resolveStrength(v: number | Difficulty): number {
+  if (typeof v === 'string') return DIFF_STRENGTH[v];
+  return Math.max(0, Math.min(1, v));
+}
+
 export class AI {
   private nextThink: number;
   private rng: Rng;
-  private p: Persona;
+  private p: PersonaContinuous;
   private pushThreshold: number;
   private lastPlay = 0;
   private pushLane: 0 | 1 = 0;
   private lastLaneSwitch = -99;
+  /** Continuous strength 0..1 used this match. */
+  readonly strength: number;
+  /** Legacy label nearest to strength (for debug HUD). */
+  readonly diff: Difficulty;
 
   constructor(
     public side: Side,
-    public diff: Difficulty,
+    strengthOrDiff: number | Difficulty = 0.55,
     seed = 1,
   ) {
+    this.strength = resolveStrength(strengthOrDiff);
+    this.diff =
+      this.strength < 0.38 ? 'easy' : this.strength < 0.72 ? 'normal' : 'hard';
     this.rng = new Rng(seed * 7919 + side * 31 + 5);
-    this.p = PERSONAS[diff];
-    this.pushThreshold = this.rng.range(...this.p.pushElixir);
+    this.p = personaFromStrength(this.strength);
+    // Aggression shifts push threshold down when high
+    const [lo, hi] = this.p.pushElixir;
+    const aggShift = (1 - this.p.aggression) * 1.2;
+    this.pushThreshold = this.rng.range(lo + aggShift, hi + aggShift * 0.5);
     this.nextThink = this.rng.range(2.2, 4);
+  }
+
+  get elixirBias() {
+    return this.p.elixirBias;
   }
 
   private fy(y: number) {
@@ -82,11 +97,22 @@ export class AI {
     return Math.max(0, e);
   }
 
+  /** Subtle rubber-band: ±8% reaction when crown gap ≥ 2. */
+  private reactMul(v: View): number {
+    const my = v.ownCrowns;
+    const foeCrowns = v.enemyCrowns;
+    const gap = foeCrowns - my;
+    if (gap >= 2) return 0.92; // behind → slightly faster
+    if (gap <= -2) return 1.08; // ahead → slightly slower
+    return 1;
+  }
+
   update(v: View) {
     if (v.over || v.t < this.nextThink) return;
-    this.nextThink = v.t + this.rng.range(...this.p.react);
+    const rm = this.reactMul(v);
+    this.nextThink = v.t + this.rng.range(...this.p.react) * rm;
     if (this.rng.next() < this.p.idle) return;
-    if (this.think(v)) this.nextThink += this.rng.range(0.25, 0.6);
+    if (this.think(v)) this.nextThink += this.rng.range(0.25, 0.6) * rm;
   }
 
   private place(v: View, x: number, fy: number, card: CardId, i: number): boolean {
@@ -160,7 +186,9 @@ export class AI {
       if (this.support(v, lead, affordable.filter((h) => CARDS[h.c].cost <= el - this.reserveNow(v)), el)) return true;
     }
     if (el >= threshold && affordable.length) {
-      this.pushThreshold = this.rng.range(...this.p.pushElixir);
+      const [lo, hi] = this.p.pushElixir;
+      const aggShift = (1 - this.p.aggression) * 1.2;
+      this.pushThreshold = this.rng.range(lo + aggShift, hi + aggShift * 0.5);
       return this.startPush(v, affordable.filter((h) => CARDS[h.c].cost <= el - Math.min(this.reserveNow(v), el - 4.5)), friends, foeTowers, el, estEnemy);
     }
     return false;
@@ -195,7 +223,8 @@ export class AI {
       }
     }
     const need = CARDS[sp.c].cost * this.p.spellFactor;
-    if (best >= need && (this.p.smartSpell || this.rng.next() < 0.5)) {
+    const fire = this.p.smartSpell || this.rng.next() < 0.35 + this.p.choiceQuality * 0.5;
+    if (best >= need && fire) {
       if (!v.canDeploy(bx, by, sp.c)) return false;
       return v.play(sp.i, bx, by);
     }
@@ -225,6 +254,9 @@ export class AI {
       let s = 0;
       for (const k of Object.keys(comp) as CardId[]) s += ((comp[k] ?? 0) / total) * (COUNTER[k]?.[h.c] ?? 0.25);
       s = s / Math.pow(CARDS[h.c].cost, 0.3);
+      // choiceQuality blends true score with random; errorRate still injects mistakes
+      const q = this.p.choiceQuality;
+      s = s * q + this.rng.next() * (1 - q);
       if (this.rng.next() < this.p.errorRate) s = this.rng.next();
       if (s > bs) {
         bs = s;
@@ -264,6 +296,7 @@ export class AI {
     estEnemy: number,
   ): boolean {
     const order: CardId[] = ['colossus', 'raider', 'knight', 'wyrm', 'bones', 'bowmen', 'bomber', 'cannon', 'rats'];
+    if (this.rng.next() > this.p.choiceQuality * 0.85) this.rng.shuffle(order);
     if (this.rng.next() < this.p.errorRate) this.rng.shuffle(order);
     let pick: { c: CardId; i: number } | null = null;
     for (const c of order) {
@@ -286,7 +319,7 @@ export class AI {
       else s += (1 - tw.hp / tw.maxHp) * 3;
       const f = friends.filter((u) => (lane === 0 ? u.x < 9 : u.x >= 9) && u.fy < 22).length;
       s += Math.min(f, 2) * 0.5;
-      s += this.rng.next() * (this.diff === 'easy' ? 3 : 1.2);
+      s += this.rng.next() * (1.2 + (1 - this.strength) * 2);
       return s;
     };
     return score(0) >= score(1) ? 0 : 1;

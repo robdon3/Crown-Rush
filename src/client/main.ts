@@ -1,5 +1,26 @@
-import { AI, Difficulty } from '../sim/ai';
-import { ALL_CARDS, ARENA_H, ARENA_W, CARDS, CardId, DEFAULT_DECK, DOUBLE_AT, ELIXIR_MAX, MATCH_TIME, OVERTIME, TICK } from '../sim/balance';
+import { AI } from '../sim/ai';
+import {
+  ALL_CARDS,
+  ARENA_H,
+  ARENA_W,
+  CARDS,
+  CardId,
+  DEFAULT_DECK,
+  DOUBLE_AT,
+  ELIXIR_MAX,
+  MATCH_TIME,
+  OVERTIME,
+  TICK,
+} from '../sim/balance';
+import {
+  MAX_STRENGTH_STEP,
+  PlayerSkillState,
+  applyMatchUpdate,
+  defaultSkillState,
+  parseState,
+  personaFromStrength,
+  signalsFromMatch,
+} from '../sim/dda';
 import { Game, GameEvent } from '../sim/game';
 import { Rng } from '../sim/rng';
 import { cardIcon } from './art';
@@ -10,6 +31,7 @@ import { sfx } from './sfx';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
 const SPEED = Math.max(0.25, Math.min(20, Number(params.get('speed') ?? 1)));
+const SKILL_KEY = 'cr.skill.v1';
 
 const AI_DECKS: CardId[][] = [
   ['colossus', 'knight', 'bowmen', 'bomber', 'bones', 'fireball', 'wyrm', 'rats'],
@@ -18,10 +40,14 @@ const AI_DECKS: CardId[][] = [
   ['colossus', 'wyrm', 'bowmen', 'cannon', 'bones', 'knight', 'rats', 'fireball'],
 ];
 
-const canvas = $<HTMLCanvasElement>('arena');
-const renderer = new Renderer(canvas);
+let canvas: HTMLCanvasElement;
+let renderer: Renderer;
+let skill: PlayerSkillState = defaultSkillState();
+let skillBackend: 'postgres' | 'pglite' | 'localStorage' | 'unavailable' = 'localStorage';
+let matchStrength = skill.strength;
+let matchLeaked = [0, 0];
+let ratingPending: { before: number; after: number; strengthBefore: number; strengthAfter: number } | null = null;
 
-let diff: Difficulty = (localStorage.getItem('cr.diff') as Difficulty) || 'normal';
 let game: Game | null = null;
 let ai: AI | null = null;
 let paused = false;
@@ -63,26 +89,97 @@ function saveDeck(deck: CardId[]) {
   }
 }
 
-let myDeck: CardId[] = loadDeck();
+let myDeck: CardId[] = DEFAULT_DECK.slice();
 let dexPick: CardId | null = null;
+let booted = false;
 
-function resize() {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const topH = 48;
-  const bottomH = 168;
-  const availH = vh - topH - bottomH;
-  let aw = Math.min(vw, (availH * ARENA_W) / ARENA_H);
-  aw = Math.max(aw, Math.min(vw, 300));
-  const cw = Math.max(aw, Math.min(vw, 360));
-  document.documentElement.style.setProperty('--cw', Math.floor(cw) + 'px');
-  renderer.resize(Math.floor(aw));
+function loadSkillLocal(): PlayerSkillState {
+  try {
+    const raw = localStorage.getItem(SKILL_KEY);
+    if (!raw) return defaultSkillState();
+    return parseState(JSON.parse(raw)) ?? defaultSkillState();
+  } catch {
+    return defaultSkillState();
+  }
 }
-window.addEventListener('resize', resize);
-window.addEventListener('orientationchange', () => setTimeout(resize, 100));
 
-/** Phone browsers: block pinch / double-tap zoom so the game canvas cannot get stuck zoomed-in. */
-(function preventBrowserZoom() {
+function saveSkillLocal(state: PlayerSkillState) {
+  try {
+    localStorage.setItem(SKILL_KEY, JSON.stringify(state));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function loadSkillRemote(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/player', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (data?.backend === 'postgres' || data?.backend === 'pglite') {
+      skillBackend = data.backend;
+    }
+    if (data?.ok && data.state) {
+      const parsed = parseState(data.state);
+      if (parsed) {
+        skill = parsed;
+        saveSkillLocal(skill);
+        return true;
+      }
+    }
+    // Server reachable but no verified identity — keep local, still note backend
+    if (data?.backend) skillBackend = data.backend === 'unavailable' ? 'localStorage' : data.backend;
+  } catch {
+    /* fall through to localStorage */
+  }
+  return false;
+}
+
+async function persistSkill(state: PlayerSkillState, matchPayload?: Record<string, unknown>) {
+  saveSkillLocal(state);
+  try {
+    const body = matchPayload
+      ? { action: 'match', signals: matchPayload }
+      : { action: 'put', state };
+    const res = await fetch('/api/player', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data?.ok && data.state) {
+      const parsed = parseState(data.state);
+      if (parsed) {
+        skill = parsed;
+        saveSkillLocal(skill);
+      }
+      if (data.backend === 'postgres' || data.backend === 'pglite') skillBackend = data.backend;
+    }
+  } catch {
+    skillBackend = skillBackend === 'postgres' || skillBackend === 'pglite' ? skillBackend : 'localStorage';
+  }
+}
+
+function refreshSkillUi() {
+  const ratingEl = document.getElementById('skillRating');
+  const fill = document.getElementById('skillFill');
+  const hint = document.getElementById('skillHint');
+  if (ratingEl) ratingEl.textContent = String(Math.round(skill.rating));
+  if (fill) fill.style.width = `${Math.round(skill.strength * 100)}%`;
+  if (hint) {
+    const backend =
+      skillBackend === 'postgres'
+        ? 'Saved to your account'
+        : skillBackend === 'pglite'
+          ? 'Saved on server (dev DB)'
+          : 'Saved on this device';
+    hint.textContent = `${backend} · foe adapts (max ±${Math.round(MAX_STRENGTH_STEP * 100)}% per match)`;
+  }
+}
+
+function preventBrowserZoom() {
   const block = (e: Event) => e.preventDefault();
   for (const ev of ['gesturestart', 'gesturechange', 'gestureend'] as const) {
     document.addEventListener(ev, block, { passive: false });
@@ -104,7 +201,6 @@ window.addEventListener('orientationchange', () => setTimeout(resize, 100));
     },
     { passive: false },
   );
-  // If a browser still zooms, snap visual viewport back on next interaction.
   const vv = window.visualViewport;
   if (vv) {
     const resetZoom = () => {
@@ -120,7 +216,20 @@ window.addEventListener('orientationchange', () => setTimeout(resize, 100));
     vv.addEventListener('resize', resetZoom);
     vv.addEventListener('scroll', resetZoom);
   }
-})();
+}
+
+function resize() {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const topH = 48;
+  const bottomH = 168;
+  const availH = vh - topH - bottomH;
+  let aw = Math.min(vw, (availH * ARENA_W) / ARENA_H);
+  aw = Math.max(aw, Math.min(vw, 300));
+  const cw = Math.max(aw, Math.min(vw, 360));
+  document.documentElement.style.setProperty('--cw', Math.floor(cw) + 'px');
+  renderer.resize(Math.floor(aw));
+}
 
 function fmt(s: number) {
   s = Math.max(0, Math.ceil(s));
@@ -351,47 +460,49 @@ function onCardCancel(e: PointerEvent) {
   clearHold();
 }
 
-canvas.addEventListener('pointermove', (e) => {
-  if (selected >= 0 && game) {
-    hover = { x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse' };
-    setPreview(selected, e.clientX, e.clientY, false);
-  }
-});
-canvas.addEventListener('pointerdown', (e) => {
-  if (selected < 0 || !game || paused) return;
-  e.preventDefault();
-  sfx.unlock();
-  const w = toWorld(e.clientX, e.clientY, 0);
-  if (!w.inside) return;
-  const i = selected;
-  const ok = tryPlay(i, w.x, w.y);
-  if (ok) {
-    selected = -1;
-    cardEls.forEach((c) => c.classList.remove('sel'));
-    clearHold();
-  }
-});
-canvas.addEventListener('pointerleave', () => {
-  if (selected >= 0) renderer.preview = null;
-});
-
-window.addEventListener('keydown', (e) => {
-  if (!game) return;
-  if (e.key >= '1' && e.key <= '4') {
-    const i = Number(e.key) - 1;
-    selected = selected === i ? -1 : i;
-    cardEls.forEach((c, k) => c.classList.toggle('sel', k === selected));
-    if (selected >= 0) beginHold(selected);
-    else clearHold();
-    sfx.play('cardSelect');
-  } else if (e.key === 'Escape') {
-    if (selected >= 0) {
+function wireCanvasInput() {
+  canvas.addEventListener('pointermove', (e) => {
+    if (selected >= 0 && game) {
+      hover = { x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse' };
+      setPreview(selected, e.clientX, e.clientY, false);
+    }
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (selected < 0 || !game || paused) return;
+    e.preventDefault();
+    sfx.unlock();
+    const w = toWorld(e.clientX, e.clientY, 0);
+    if (!w.inside) return;
+    const i = selected;
+    const ok = tryPlay(i, w.x, w.y);
+    if (ok) {
       selected = -1;
-      clearHold();
       cardEls.forEach((c) => c.classList.remove('sel'));
-    } else togglePause();
-  } else if (e.key === 'p') togglePause();
-});
+      clearHold();
+    }
+  });
+  canvas.addEventListener('pointerleave', () => {
+    if (selected >= 0) renderer.preview = null;
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!game) return;
+    if (e.key >= '1' && e.key <= '4') {
+      const i = Number(e.key) - 1;
+      selected = selected === i ? -1 : i;
+      cardEls.forEach((c, k) => c.classList.toggle('sel', k === selected));
+      if (selected >= 0) beginHold(selected);
+      else clearHold();
+      sfx.play('cardSelect');
+    } else if (e.key === 'Escape') {
+      if (selected >= 0) {
+        selected = -1;
+        clearHold();
+        cardEls.forEach((c) => c.classList.remove('sel'));
+      } else togglePause();
+    } else if (e.key === 'p') togglePause();
+  });
+}
 
 function onGameEvent(e: GameEvent) {
   renderer.onEvent(e);
@@ -451,8 +562,17 @@ function startMatch(seed?: number) {
   matchSeed = seed ?? Math.floor(Math.random() * 1e9);
   const rng = new Rng(matchSeed);
   const aiDeck = rng.pick(AI_DECKS);
-  game = new Game({ seed: matchSeed, decks: [myDeck, aiDeck], onEvent: onGameEvent });
-  ai = new AI(1, diff, matchSeed);
+  matchStrength = skill.strength;
+  const persona = personaFromStrength(matchStrength);
+  matchLeaked = [0, 0];
+  ratingPending = null;
+  game = new Game({
+    seed: matchSeed,
+    decks: [myDeck, aiDeck],
+    onEvent: onGameEvent,
+    elixirBias: [0, persona.elixirBias],
+  });
+  ai = new AI(1, matchStrength, matchSeed);
   paused = false;
   acc = 0;
   endTimer = 0;
@@ -472,7 +592,7 @@ function startMatch(seed?: number) {
   resize();
   banner('FIGHT!', '#fff');
   say('Tap a card, then tap the arena — or drag', 2600);
-  (window as any).__royale = { game, ai, renderer, diff, myDeck };
+  (window as any).__royale = { game, ai, renderer, skill, matchStrength, myDeck };
 }
 
 function refreshDeckPreview() {
@@ -486,7 +606,8 @@ function showMenu() {
   renderer.game = null;
   $('result').classList.remove('show');
   $('pause').classList.remove('show');
-  $('dex').classList.remove('show');
+  $('dex')?.classList.remove('show');
+  refreshSkillUi();
   refreshDeckPreview();
   $('menu').classList.add('show');
 }
@@ -582,6 +703,45 @@ function showResult() {
   const s = Math.floor(g.t % 60);
   const tiebreak = g.t >= MATCH_TIME + OVERTIME - 0.1 && g.players[0].crowns === g.players[1].crowns;
   $('resStats').innerHTML = `<div><b>${g.players[0].crowns}-${g.players[1].crowns}</b>Crowns</div><div><b>${m}:${String(s).padStart(2, '0')}</b>${tiebreak ? 'Tiebreak: tower HP' : 'Match time'}</div><div><b>${Math.round(g.players[0].spent)}</b>Elixir spent</div>`;
+
+  const towerHp = (side: 0 | 1) => g.towersOf(side).reduce((n, tw) => n + Math.max(0, tw.hp), 0);
+  const signals = signalsFromMatch({
+    winner: w,
+    crowns: [g.players[0].crowns, g.players[1].crowns],
+    towerHp: [towerHp(0), towerHp(1)],
+    spent: [g.players[0].spent, g.players[1].spent],
+    leaked: [matchLeaked[0], matchLeaked[1]],
+    matchLength: g.t,
+    streak: skill.streak,
+  });
+  // Apply update against the strength that was actually used this match
+  const before = { ...skill, strength: matchStrength };
+  const after = applyMatchUpdate(before, signals);
+  ratingPending = {
+    before: before.rating,
+    after: after.rating,
+    strengthBefore: matchStrength,
+    strengthAfter: after.strength,
+  };
+  skill = after;
+  void persistSkill(skill, {
+    winner: w,
+    crowns: [g.players[0].crowns, g.players[1].crowns],
+    towerHp: [towerHp(0), towerHp(1)],
+    spent: [g.players[0].spent, g.players[1].spent],
+    leaked: [matchLeaked[0], matchLeaked[1]],
+    matchLength: g.t,
+    streak: before.streak,
+    outcome: signals.outcome,
+  });
+
+  const rs = document.getElementById('resSkill');
+  if (rs && ratingPending) {
+    const dR = ratingPending.after - ratingPending.before;
+    const dS = ratingPending.strengthAfter - ratingPending.strengthBefore;
+    rs.innerHTML = `<div><b>${Math.round(ratingPending.before)} → ${Math.round(ratingPending.after)}</b>Skill (${dR >= 0 ? '+' : ''}${dR.toFixed(0)})</div><div><b>${(ratingPending.strengthBefore * 100).toFixed(0)}% → ${(ratingPending.strengthAfter * 100).toFixed(0)}%</b>Foe strength (${dS >= 0 ? '+' : ''}${(dS * 100).toFixed(1)} pts)</div>`;
+  }
+  refreshSkillUi();
   $('result').classList.add('show');
   renderer.fx.confetti(0, 0, 0);
 }
@@ -668,6 +828,8 @@ function frame(now: number) {
       while (acc >= TICK && steps < maxSteps && (g.phase as string) !== 'ended') {
         ai!.update(g.view(1));
         g.step(TICK);
+        if (g.players[0].elixir >= ELIXIR_MAX - 0.05) matchLeaked[0] += TICK;
+        if (g.players[1].elixir >= ELIXIR_MAX - 0.05) matchLeaked[1] += TICK;
         acc -= TICK;
         steps++;
       }
@@ -689,18 +851,7 @@ function frame(now: number) {
 }
 
 function wireMenu() {
-  const seg = $('diffRow');
-  const refresh = () => seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.diff === diff));
-  seg.querySelectorAll('button').forEach((b) =>
-    b.addEventListener('click', () => {
-      diff = (b as HTMLElement).dataset.diff as Difficulty;
-      localStorage.setItem('cr.diff', diff);
-      sfx.unlock();
-      sfx.play('cardSelect');
-      refresh();
-    }),
-  );
-  refresh();
+  refreshSkillUi();
   refreshDeckPreview();
   $('btnPlay').addEventListener('click', () => {
     sfx.unlock();
@@ -745,15 +896,35 @@ function wireMenu() {
   });
 }
 
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && game && game.phase !== 'ended' && !paused) togglePause();
-});
+export async function boot() {
+  if (booted) return;
+  booted = true;
+  canvas = $<HTMLCanvasElement>('arena');
+  renderer = new Renderer(canvas);
+  myDeck = loadDeck();
+  skill = loadSkillLocal();
+  skillBackend = 'localStorage';
+  await loadSkillRemote();
+  // Optional strength override for demos / tests (0..1 or 0..100)
+  const force = params.get('strength');
+  if (force != null && force !== '') {
+    let s = Number(force);
+    if (s > 1) s = s / 100;
+    if (Number.isFinite(s)) skill = { ...skill, strength: Math.max(0, Math.min(1, s)) };
+  }
+  preventBrowserZoom();
+  wireCanvasInput();
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 100));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && game && game.phase !== 'ended' && !paused) togglePause();
+  });
+  wireMenu();
+  resize();
+  requestAnimationFrame(frame);
+  if (params.get('autostart')) startMatch(Number(params.get('seed') ?? 0) || undefined);
+  (window as any).__royaleBoot = { skill, skillBackend };
+}
 
-const dd = params.get('diff');
-if (dd === 'easy' || dd === 'normal' || dd === 'hard') diff = dd;
-wireMenu();
-resize();
-requestAnimationFrame(frame);
-if (params.get('autostart')) startMatch(Number(params.get('seed') ?? 0) || undefined);
 void ALL_CARDS;
 void DOUBLE_AT;

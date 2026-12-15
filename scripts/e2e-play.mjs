@@ -5,8 +5,8 @@ import fs from 'node:fs';
 
 const arg = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=')));
 const speed = Number(arg.speed ?? 3);
-const diff = arg.diff ?? 'normal';
-const url = arg.url ?? 'http://127.0.0.1:5173/';
+const strength = arg.strength ?? arg.diff ?? ''; // legacy --diff ignored; optional --strength=0.55
+const url = arg.url ?? 'http://127.0.0.1:3000/';
 const shots = arg.shots ?? '/tmp/shots';
 fs.mkdirSync(shots, { recursive: true });
 const W = 390;
@@ -46,11 +46,13 @@ await page.addInitScript(() => {
   });
 });
 
-await page.goto(`${url}?speed=${speed}`);
+const qs = new URLSearchParams({ speed: String(speed) });
+if (strength !== '' && strength !== 'easy' && strength !== 'normal' && strength !== 'hard') qs.set('strength', strength);
+else if (strength === 'easy') qs.set('strength', '0.22');
+else if (strength === 'hard') qs.set('strength', '0.88');
+await page.goto(`${url}?${qs}`);
 await page.waitForTimeout(600);
 await page.screenshot({ path: `${shots}/01-menu.png` });
-await page.click(`#diffRow [data-diff=${diff}]`);
-await page.waitForTimeout(300);
 await page.click('#btnPlay');
 await page.waitForTimeout(800);
 

@@ -1,4 +1,9 @@
 node_modules
 dist
+.next
+.pglite
 *.log
 .shots
+next-env.d.ts
+tsconfig.tsbuildinfo
+*.tsbuildinfo
