@@ -275,8 +275,10 @@ export interface TowerDef {
   radius: number;
   projSpeed: number;
 }
-export const PRINCESS: TowerDef = { hp: 1500, dmg: 95, hitSpeed: 0.8, range: 7.5, radius: 1.4, projSpeed: 16 };
-export const KING: TowerDef = { hp: 3200, dmg: 110, hitSpeed: 1.0, range: 7, radius: 1.9, projSpeed: 16 };
+// Princess range 9 reaches the near bridge exit on its own side (~8 tiles to
+// river edge at same x); previously 7.5 left small units at the exit unscathed.
+export const PRINCESS: TowerDef = { hp: 1500, dmg: 95, hitSpeed: 0.8, range: 9, radius: 1.4, projSpeed: 16 };
+export const KING: TowerDef = { hp: 3200, dmg: 110, hitSpeed: 1.0, range: 8, radius: 1.9, projSpeed: 16 };
 
 export const TOWER_POS = {
   princess: [

@@ -518,6 +518,75 @@ button.ghost {
   height: 18px;
   font-size: 10px;
 }
+#dex {
+  background: linear-gradient(#171a34, #0e1022);
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+.dexBody {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto;
+  padding: 18px 14px 28px;
+}
+.dexBody h2 {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: 1px;
+  text-align: center;
+}
+.dexBody h3 {
+  margin: 8px 0 0;
+  font-size: 14px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #ffd34d;
+}
+.dexBody h3 small {
+  color: #9aa1c9;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.dexHint {
+  margin: 0;
+  text-align: center;
+  color: #c3c8ee;
+  font-size: 13px;
+  line-height: 1.35;
+  min-height: 2.6em;
+}
+.dexGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.dexGrid .card {
+  height: 88px;
+  cursor: pointer;
+}
+.dexGrid .card .nm {
+  font-size: 10px;
+}
+.dexCard.inDeck {
+  opacity: 0.45;
+}
+.dexCard.dexSel {
+  outline: 3px solid #ffd34d;
+  outline-offset: 2px;
+  transform: translateY(-2px);
+}
+.dexActions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
 #result,
 #pause {
   background: rgba(8, 10, 24, 0.78);

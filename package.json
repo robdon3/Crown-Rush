@@ -7,7 +7,8 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
-    "sim": "tsx scripts/simulate.ts"
+    "sim": "tsx scripts/simulate.ts",
+    "verify": "tsx scripts/verify-fixes.ts && tsx scripts/verify-royale-round.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

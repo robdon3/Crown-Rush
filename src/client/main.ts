@@ -39,7 +39,32 @@ let wasDouble = false;
 let drag: { i: number; id: number; sx: number; sy: number; moved: boolean; touch: boolean } | null = null;
 let hover: { x: number; y: number; touch: boolean } | null = null;
 let hintTimer = 0;
-let myDeck: CardId[] = DEFAULT_DECK.slice();
+const DECK_KEY = 'cr.deck';
+
+function loadDeck(): CardId[] {
+  try {
+    const raw = localStorage.getItem(DECK_KEY);
+    if (!raw) return DEFAULT_DECK.slice();
+    const parsed = JSON.parse(raw) as string[];
+    if (!Array.isArray(parsed) || parsed.length !== 8) return DEFAULT_DECK.slice();
+    const ok = parsed.every((c) => ALL_CARDS.includes(c as CardId));
+    if (!ok || new Set(parsed).size !== 8) return DEFAULT_DECK.slice();
+    return parsed as CardId[];
+  } catch {
+    return DEFAULT_DECK.slice();
+  }
+}
+
+function saveDeck(deck: CardId[]) {
+  try {
+    localStorage.setItem(DECK_KEY, JSON.stringify(deck));
+  } catch {
+    /* ignore */
+  }
+}
+
+let myDeck: CardId[] = loadDeck();
+let dexPick: CardId | null = null;
 
 function resize() {
   const vw = window.innerWidth;
@@ -195,13 +220,12 @@ function snap(card: CardId, x: number, y: number) {
   return { x: Math.floor(x) + 0.5, y: Math.floor(y) + 0.5 };
 }
 
-/** Grid-snap, then soft-snap to the river edge when the drop is only barely illegal. */
+/** Always clamp ghost/drop to the nearest legal cell — illegal placement is impossible. */
 function resolveDrop(card: CardId, x: number, y: number): { x: number; y: number; valid: boolean } {
   const s = snap(card, x, y);
   if (!game) return { ...s, valid: false };
-  if (game.canDeploy(0, s.x, s.y, card)) return { ...s, valid: true };
-  const soft = game.resolveDeploy(0, s.x, s.y, card);
-  if (soft) return { x: soft.x, y: soft.y, valid: true };
+  const clamped = game.resolveDeploy(0, s.x, s.y, card);
+  if (clamped) return { x: clamped.x, y: clamped.y, valid: true };
   return { ...s, valid: false };
 }
 
@@ -215,6 +239,7 @@ function setPreview(i: number, clientX: number, clientY: number, touch: boolean)
   }
   const s = resolveDrop(card, w.x, w.y);
   const affordable = game.players[0].elixir >= CARDS[card].cost - 1e-6;
+  // Ghost always shows the clamped legal spot when one exists.
   renderer.preview = { card, x: s.x, y: s.y, valid: s.valid, affordable } as Preview;
 }
 
@@ -234,14 +259,14 @@ function tryPlay(i: number, x: number, y: number): boolean {
   const card = game.players[0].hand[i];
   const s = resolveDrop(card, x, y);
   if (playCooldown > 0) return false;
+  // No zone toasts — clamp makes illegal placement impossible. If somehow
+  // still invalid (no legal cell), silently refuse without a "can't place" hint.
   if (!s.valid) {
     const el = cardEls[i];
     el.classList.remove('deny');
     void el.offsetWidth;
     el.classList.add('deny');
     haptics.play('tap');
-    say(CARDS[card].kind === 'spell' ? 'Out of bounds' : 'Deploy on your side of the river');
-    sfx.play('hit', { volume: 0.4 });
     return false;
   }
   const res = game.play(0, i, s.x, s.y);
@@ -262,10 +287,8 @@ function tryPlay(i: number, x: number, y: number): boolean {
     void eb.offsetWidth;
     eb.classList.add('shake');
     say('Not enough elixir');
-  } else {
-    say(CARDS[card].kind === 'spell' ? 'Out of bounds' : 'Deploy on your side of the river');
+    sfx.play('hit', { volume: 0.4 });
   }
-  sfx.play('hit', { volume: 0.4 });
   return false;
 }
 
@@ -448,8 +471,14 @@ function startMatch(seed?: number) {
   $('foeCrowns').textContent = '0';
   resize();
   banner('FIGHT!', '#fff');
-  say('Drag a card onto your side', 2600);
-  (window as any).__royale = { game, ai, renderer, diff };
+  say('Tap a card, then tap the arena — or drag', 2600);
+  (window as any).__royale = { game, ai, renderer, diff, myDeck };
+}
+
+function refreshDeckPreview() {
+  const prev = $('deckPreview');
+  prev.innerHTML = '';
+  for (const c of myDeck) prev.appendChild(buildCardEl(c));
 }
 
 function showMenu() {
@@ -457,7 +486,86 @@ function showMenu() {
   renderer.game = null;
   $('result').classList.remove('show');
   $('pause').classList.remove('show');
+  $('dex').classList.remove('show');
+  refreshDeckPreview();
   $('menu').classList.add('show');
+}
+
+function renderDex() {
+  const deckEl = $('dexDeck');
+  const colEl = $('dexCollection');
+  deckEl.innerHTML = '';
+  colEl.innerHTML = '';
+  for (const c of myDeck) {
+    const el = buildCardEl(c);
+    el.classList.add('dexCard');
+    if (dexPick === c) el.classList.add('dexSel');
+    el.addEventListener('click', () => onDexDeckTap(c));
+    deckEl.appendChild(el);
+  }
+  for (const c of ALL_CARDS) {
+    const el = buildCardEl(c);
+    el.classList.add('dexCard');
+    const inDeck = myDeck.includes(c);
+    if (inDeck) el.classList.add('inDeck');
+    if (dexPick === c) el.classList.add('dexSel');
+    el.addEventListener('click', () => onDexCollectionTap(c));
+    colEl.appendChild(el);
+  }
+  $('dexHint').textContent = dexPick
+    ? `Selected ${CARDS[dexPick].name}. Tap a deck card to swap, or another collection card.`
+    : 'Tap a collection card to add, or a deck card to remove/swap.';
+}
+
+function onDexDeckTap(card: CardId) {
+  sfx.unlock();
+  sfx.play('cardSelect');
+  if (dexPick && !myDeck.includes(dexPick)) {
+    const idx = myDeck.indexOf(card);
+    if (idx >= 0) {
+      myDeck[idx] = dexPick;
+      dexPick = null;
+      saveDeck(myDeck);
+      renderDex();
+      return;
+    }
+  }
+  if (dexPick === card) {
+    dexPick = null;
+    renderDex();
+    return;
+  }
+  // Remove from deck only if we can replace with something from collection later —
+  // require selecting a collection card first to swap. Tap again with no pick: select for swap-out.
+  dexPick = card;
+  renderDex();
+}
+
+function onDexCollectionTap(card: CardId) {
+  sfx.unlock();
+  sfx.play('cardSelect');
+  if (myDeck.includes(card)) {
+    dexPick = dexPick === card ? null : card;
+    renderDex();
+    return;
+  }
+  if (dexPick && myDeck.includes(dexPick)) {
+    const idx = myDeck.indexOf(dexPick);
+    myDeck[idx] = card;
+    dexPick = null;
+    saveDeck(myDeck);
+    renderDex();
+    return;
+  }
+  dexPick = dexPick === card ? null : card;
+  renderDex();
+}
+
+function showDex() {
+  $('menu').classList.remove('show');
+  dexPick = null;
+  renderDex();
+  $('dex').classList.add('show');
 }
 
 function showResult() {
@@ -593,12 +701,25 @@ function wireMenu() {
     }),
   );
   refresh();
-  const prev = $('deckPreview');
-  for (const c of myDeck) prev.appendChild(buildCardEl(c));
+  refreshDeckPreview();
   $('btnPlay').addEventListener('click', () => {
     sfx.unlock();
     sfx.play('crown', { volume: 0.7 });
     startMatch();
+  });
+  $('btnDex').addEventListener('click', () => {
+    sfx.unlock();
+    sfx.play('cardSelect');
+    showDex();
+  });
+  $('btnDexBack').addEventListener('click', () => {
+    sfx.play('cardSelect');
+    showMenu();
+  });
+  $('btnDexDone').addEventListener('click', () => {
+    sfx.play('crown', { volume: 0.5 });
+    saveDeck(myDeck);
+    showMenu();
   });
   $('btnRematch').addEventListener('click', () => {
     sfx.play('cardSelect');

@@ -54,8 +54,24 @@
             <button data-diff="hard">Hard</button>
           </div>
           <button id="btnPlay" class="big">PLAY</button>
+          <button id="btnDex" class="ghost">Card Dex / Deck</button>
           <div id="deckPreview"></div>
-          <p class="how">Drag a card onto your side of the arena. Cards cost elixir. Destroy towers &mdash; a king kill wins instantly.</p>
+          <p class="how">Tap a card then tap the arena to deploy — or drag. Cards cost elixir. Destroy towers &mdash; a king kill wins instantly.</p>
+        </div>
+      </section>
+
+      <section id="dex" class="screen">
+        <div class="dexBody">
+          <h2>Card Dex</h2>
+          <p id="dexHint" class="dexHint">Build your 8-card deck from the collection.</p>
+          <h3>Active deck <small>(8)</small></h3>
+          <div id="dexDeck" class="dexGrid"></div>
+          <h3>Collection</h3>
+          <div id="dexCollection" class="dexGrid"></div>
+          <div class="dexActions">
+            <button id="btnDexDone" class="big">DONE</button>
+            <button id="btnDexBack" class="ghost">Back</button>
+          </div>
         </div>
       </section>
 

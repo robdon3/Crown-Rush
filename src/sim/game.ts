@@ -268,37 +268,56 @@ export class Game {
   }
 
   /**
-   * If the intended drop is invalid only because it sits on/near the river
-   * (or slightly past it), snap to the closest legal tile on the player's
-   * own side of the river. Far-enemy / out-of-bounds drops still fail.
+   * Clamp a drop to the nearest legal deploy cell. Ghost/preview and play
+   * both use this so illegal placement is impossible for the player.
+   * Spells clamp into arena bounds; troops snap to nearest own-side (or
+   * pocket) tile, preferring the river soft-snap when that is close.
    */
   resolveDeploy(side: Side, x: number, y: number, card: CardId): { x: number; y: number } | null {
-    if (this.canDeploy(side, x, y, card)) return { x, y };
-    if (CARDS[card].kind === 'spell') return null;
+    const sx = CARDS[card].kind === 'spell' ? Math.round(x * 2) / 2 : Math.floor(x) + 0.5;
+    const sy = CARDS[card].kind === 'spell' ? Math.round(y * 2) / 2 : Math.floor(y) + 0.5;
+    if (this.canDeploy(side, sx, sy, card)) return { x: sx, y: sy };
 
-    const ownEdge = RIVER_Y + RIVER_HALF + 0.6;
-    const my = this.mirrorY(side, y);
-    // Only soft-snap when the intent is near the river band (not deep enemy territory).
-    if (my > ownEdge + 0.05 || my < RIVER_Y - RIVER_HALF - 3.5) return null;
-
-    const cx = Math.min(ARENA_W - 0.5, Math.max(0.5, Math.floor(x) + 0.5));
-    // First half-tile center strictly on the legal side of the river edge.
-    const edgeTileMy = Math.ceil(ownEdge - 0.5) + 0.5;
-    const candidates: { x: number; y: number }[] = [];
-    for (let dx = -2; dx <= 2; dx++) {
-      const tx = Math.min(ARENA_W - 0.5, Math.max(0.5, cx + dx));
-      const ty = this.mirrorY(side, edgeTileMy);
-      candidates.push({ x: tx, y: ty });
-      candidates.push({ x: tx, y: this.mirrorY(side, edgeTileMy + 1) });
+    if (CARDS[card].kind === 'spell') {
+      const cx = Math.min(ARENA_W - 0.5, Math.max(0.5, sx));
+      const cy = Math.min(ARENA_H - 0.5, Math.max(0.5, sy));
+      return this.canDeploy(side, cx, cy, card) ? { x: cx, y: cy } : null;
     }
+
+    // Prefer a short river soft-snap when the intent is near the river band.
+    const ownEdge = RIVER_Y + RIVER_HALF + 0.6;
+    const my = this.mirrorY(side, sy);
+    if (my <= ownEdge + 1.2 && my >= RIVER_Y - RIVER_HALF - 3.5) {
+      const cx = Math.min(ARENA_W - 0.5, Math.max(0.5, Math.floor(x) + 0.5));
+      const edgeTileMy = Math.ceil(ownEdge - 0.5) + 0.5;
+      let soft: { x: number; y: number } | null = null;
+      let softD = Infinity;
+      for (let dx = -2; dx <= 2; dx++) {
+        const tx = Math.min(ARENA_W - 0.5, Math.max(0.5, cx + dx));
+        for (const myY of [edgeTileMy, edgeTileMy + 1]) {
+          const c = { x: tx, y: this.mirrorY(side, myY) };
+          if (!this.canDeploy(side, c.x, c.y, card)) continue;
+          const dd = (c.x - x) * (c.x - x) + (c.y - y) * (c.y - y);
+          if (dd < softD) {
+            softD = dd;
+            soft = c;
+          }
+        }
+      }
+      if (soft) return soft;
+    }
+
+    // Full nearest-legal scan (half-tile grid). Cheap at 18x32.
     let best: { x: number; y: number } | null = null;
     let bestD = Infinity;
-    for (const c of candidates) {
-      if (!this.canDeploy(side, c.x, c.y, card)) continue;
-      const dd = (c.x - x) * (c.x - x) + (c.y - y) * (c.y - y);
-      if (dd < bestD) {
-        bestD = dd;
-        best = c;
+    for (let ty = 0.5; ty < ARENA_H; ty += 1) {
+      for (let tx = 0.5; tx < ARENA_W; tx += 1) {
+        if (!this.canDeploy(side, tx, ty, card)) continue;
+        const dd = (tx - x) * (tx - x) + (ty - y) * (ty - y);
+        if (dd < bestD) {
+          bestD = dd;
+          best = { x: tx, y: ty };
+        }
       }
     }
     return best;
@@ -668,15 +687,48 @@ export class Game {
     for (const u of this.units) if (u.target === tw) u.target = null;
   }
 
+  /** Stable lateral lane slot in [-1, 1] so friendlies don't share one point. */
+  private laneSlot(u: Unit) {
+    return ((u.id * 0.6180339887) % 1) * 2 - 1;
+  }
+
   private move(u: Unit, t: Ent, dt: number) {
     const g = this.goal(u, t);
-    const dx = g.x - u.x;
-    const dy = g.y - u.y;
+    let dx = g.x - u.x;
+    let dy = g.y - u.y;
+    const gl = Math.hypot(dx, dy) || 1;
+    // Local avoidance: steer around nearby friendlies (esp. tanks on bridges).
+    let ax = 0;
+    let ay = 0;
+    for (const o of this.units) {
+      if (o === u || o.hp <= 0 || o.side !== u.side || o.flying !== u.flying) continue;
+      if (o.building || u.building) continue;
+      const ox = u.x - o.x;
+      const oy = u.y - o.y;
+      const d = Math.hypot(ox, oy);
+      const desire = (u.r + o.r) * 1.55;
+      if (d >= desire) continue;
+      const ahead = ((o.x - u.x) * dx + (o.y - u.y) * dy) / gl;
+      if (ahead < -0.35) continue;
+      const w = d < 1e-4 ? 1 : 1 - d / desire;
+      const side = Math.sign(this.laneSlot(u) - this.laneSlot(o)) || (u.id > o.id ? 1 : -1);
+      const px = -dy / gl;
+      const py = dx / gl;
+      if (d < 1e-4) {
+        ax += px * side * w * 1.6;
+        ay += py * side * w * 1.6;
+      } else {
+        ax += (ox / d) * w * 0.55 + px * side * w * 1.35;
+        ay += (oy / d) * w * 0.55 + py * side * w * 1.35;
+      }
+    }
+    dx += ax * 2.8;
+    dy += ay * 2.8;
     const l = Math.hypot(dx, dy);
     if (l < 1e-4) return;
-    const s = Math.min(l, u.def.speed * dt);
-    u.x += (dx / l) * s;
-    u.y += (dy / l) * s;
+    const step = Math.min(Math.hypot(g.x - u.x, g.y - u.y), u.def.speed * dt);
+    u.x += (dx / l) * step;
+    u.y += (dy / l) * step;
     if (Math.abs(dx) > 0.05) u.facing = dx > 0 ? 1 : -1;
   }
 
@@ -684,6 +736,7 @@ export class Game {
     if (u.flying) return t;
     const uy = u.y;
     const bandNow = Math.abs(uy - RIVER_Y) <= RIVER_HALF + 0.05;
+    const slot = this.laneSlot(u);
     let bx = BRIDGES[0];
     let bestC = Infinity;
     for (const b of BRIDGES) {
@@ -693,17 +746,24 @@ export class Game {
         bx = b;
       }
     }
+    const bridgeOff = slot * Math.min(1.05, Math.max(0.25, BRIDGE_HALF - u.r - 0.2));
     if (bandNow) {
       let nb = BRIDGES[0];
       for (const b of BRIDGES) if (Math.abs(u.x - b) < Math.abs(u.x - nb)) nb = b;
       const dirY = t.y >= uy ? 1 : -1;
-      return { x: Math.min(nb + 1.1, Math.max(nb - 1.1, t.x)), y: RIVER_Y + dirY * (RIVER_HALF + 1.5) };
+      const rawX = Math.min(nb + 1.15, Math.max(nb - 1.15, t.x + bridgeOff * 0.35));
+      return { x: rawX, y: RIVER_Y + dirY * (RIVER_HALF + 1.5) };
     }
     const uSide = uy < RIVER_Y ? -1 : 1;
     const tSide = Math.abs(t.y - RIVER_Y) <= RIVER_HALF ? uSide : t.y < RIVER_Y ? -1 : 1;
-    if (uSide === tSide) return t;
-    if (Math.abs(u.x - bx) < 0.7 && Math.abs(uy - RIVER_Y) < 2.6) return { x: bx, y: RIVER_Y - uSide * (RIVER_HALF + 1.5) };
-    return { x: bx, y: RIVER_Y + uSide * (RIVER_HALF + 0.7) };
+    if (uSide === tSide) {
+      // Same-side: slight lateral fan so melee tanks don't permanently overlap.
+      return { x: t.x + slot * Math.min(1.2, u.r + 0.6), y: t.y };
+    }
+    if (Math.abs(u.x - bx) < 0.85 && Math.abs(uy - RIVER_Y) < 2.6) {
+      return { x: bx + bridgeOff * 0.5, y: RIVER_Y - uSide * (RIVER_HALF + 1.5) };
+    }
+    return { x: bx + bridgeOff, y: RIVER_Y + uSide * (RIVER_HALF + 0.7) };
   }
 
   private updateProjectiles(dt: number) {
@@ -786,19 +846,29 @@ export class Game {
         if (b.hp <= 0 || a.flying !== b.flying) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const min = (a.r + b.r) * 0.92;
+        const min = (a.r + b.r) * 0.95;
         if (Math.abs(dx) > min || Math.abs(dy) > min) continue;
         const d = Math.hypot(dx, dy);
         if (d >= min) continue;
         let nx: number;
         let ny: number;
         if (d < 1e-4) {
-          const ang = (a.id * 2.399) % (Math.PI * 2);
-          nx = Math.cos(ang);
-          ny = Math.sin(ang);
+          // Prefer a lateral split so stacked units slide past instead of locking.
+          const side = Math.sign(this.laneSlot(a) - this.laneSlot(b)) || 1;
+          nx = side;
+          ny = 0.15;
         } else {
           nx = dx / d;
           ny = dy / d;
+          // Near bridges / river, bias the push sideways so lanes clear.
+          if (Math.abs(a.y - RIVER_Y) < RIVER_HALF + 2.2 || Math.abs(b.y - RIVER_Y) < RIVER_HALF + 2.2) {
+            const side = Math.sign(this.laneSlot(a) - this.laneSlot(b)) || (a.id > b.id ? 1 : -1);
+            nx = nx * 0.35 + side * 0.9;
+            ny *= 0.55;
+            const nl = Math.hypot(nx, ny) || 1;
+            nx /= nl;
+            ny /= nl;
+          }
         }
         const overlap = (min - d) * 0.5;
         const ma = a.def.speed === 0 ? 1e6 : a.def.mass;

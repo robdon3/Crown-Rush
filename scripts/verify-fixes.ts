@@ -30,7 +30,9 @@ function testRiverSnap() {
   assert(!!inRiver && inRiver.y === 18.5, 'drop in river band snaps to own edge');
 
   const deepEnemy = g.resolveDeploy(0, 9.5, 8.5, 'knight');
-  assert(deepEnemy === null, 'deep enemy drop still rejected');
+  // Full nearest-legal clamp: deep taps snap onto own side rather than failing.
+  assert(!!deepEnemy && g.canDeploy(0, deepEnemy.x, deepEnemy.y, 'knight'), 'deep enemy drop clamps to nearest legal');
+  assert(deepEnemy!.y >= RIVER_Y + RIVER_HALF + 0.5, `deep clamp stays own-side (y=${deepEnemy?.y})`);
 
   const ok = g.resolveDeploy(0, 9.5, 22.5, 'knight');
   assert(!!ok && ok.y === 22.5, 'already-valid drop unchanged');
