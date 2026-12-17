@@ -2,6 +2,7 @@ import { ARENA_H, ARENA_W, BRIDGES, CARDS, CardId, RIVER_HALF, RIVER_Y } from '.
 import { Game, GameEvent, Tower, Unit } from '../sim/game';
 import { drawCrown, drawSprite, TEAM, TEAM_DARK } from './art';
 import { Fx } from './fx';
+import { Palette, Stroke, Type } from './tokens';
 
 export interface Preview {
   card: CardId;
@@ -90,48 +91,50 @@ export class Renderer {
   private drawBackground() {
     const c = this.bg.getContext('2d')!;
     const S = this.S;
+    /* Low-saturation analogous floor — generous, uncluttered lane feel */
     for (let y = 0; y < ARENA_H; y++) {
       for (let x = 0; x < ARENA_W; x++) {
         const alt = (x + y) % 2 === 0;
-        c.fillStyle = y < RIVER_Y ? (alt ? '#6eb356' : '#66ab4f') : alt ? '#62b05a' : '#5aa752';
+        c.fillStyle = alt ? Palette.floorA : Palette.floorB;
         c.fillRect(x * S, y * S, S + 1, S + 1);
       }
     }
-    c.fillStyle = 'rgba(255,70,70,0.05)';
+    c.fillStyle = Palette.floorEnemyTint;
     c.fillRect(0, 0, ARENA_W * S, (RIVER_Y - RIVER_HALF) * S);
-    c.fillStyle = 'rgba(60,130,255,0.06)';
+    c.fillStyle = Palette.floorPlayerTint;
     c.fillRect(0, (RIVER_Y + RIVER_HALF) * S, ARENA_W * S, ARENA_H * S);
+    /* Soft lane paths — repetition without clutter */
     for (const bx of BRIDGES) {
-      c.fillStyle = 'rgba(201,170,110,0.55)';
+      c.fillStyle = Palette.path;
       c.beginPath();
       c.roundRect((bx - 1.5) * S, 3.5 * S, 3 * S, (ARENA_H - 7) * S, S * 0.6);
       c.fill();
-      c.fillStyle = 'rgba(160,130,80,0.25)';
+      c.fillStyle = Palette.pathDark;
       for (let y = 4; y < ARENA_H - 4; y += 2) c.fillRect((bx - 1.2) * S, y * S, 2.4 * S, S * 0.25);
     }
-    c.fillStyle = 'rgba(201,170,110,0.45)';
+    c.fillStyle = Palette.path;
     c.beginPath();
     c.roundRect(5.5 * S, 3 * S, 7 * S, 2.8 * S, S * 0.6);
     c.roundRect(5.5 * S, (ARENA_H - 5.8) * S, 7 * S, 2.8 * S, S * 0.6);
     c.fill();
     const rtop = (RIVER_Y - RIVER_HALF) * S;
     const rh = RIVER_HALF * 2 * S;
-    c.fillStyle = '#e8d9a8';
+    c.fillStyle = Palette.bank;
     c.fillRect(0, rtop - S * 0.28, ARENA_W * S, rh + S * 0.56);
     const g = c.createLinearGradient(0, rtop, 0, rtop + rh);
-    g.addColorStop(0, '#3fa7e8');
-    g.addColorStop(1, '#2b86d0');
+    g.addColorStop(0, Palette.riverTop);
+    g.addColorStop(1, Palette.riverBot);
     c.fillStyle = g;
     c.fillRect(0, rtop, ARENA_W * S, rh);
-    c.fillStyle = 'rgba(255,255,255,0.22)';
+    c.fillStyle = Palette.riverFoam;
     for (let i = 0; i < 40; i++) {
       c.fillRect(((i * 7.31) % ARENA_W) * S, rtop + (((i * 3.7) % 1.8) + 0.1) * S, S * 1.2, S * 0.08);
     }
     for (const bx of BRIDGES) {
-      c.fillStyle = '#9a6b3c';
+      c.fillStyle = Palette.bridge;
       c.fillRect((bx - 1.5) * S, rtop - S * 0.35, 3 * S, rh + S * 0.7);
-      c.strokeStyle = '#6e4724';
-      c.lineWidth = Math.max(1, S * 0.07);
+      c.strokeStyle = Palette.bridgeDark;
+      c.lineWidth = Math.max(1, S * Stroke.hair);
       for (let i = 0; i < 8; i++) {
         const y = rtop - S * 0.35 + ((rh + S * 0.7) * (i + 0.5)) / 8;
         c.beginPath();
@@ -139,22 +142,22 @@ export class Renderer {
         c.lineTo((bx + 1.5) * S, y);
         c.stroke();
       }
-      c.fillStyle = '#6e4724';
+      c.fillStyle = Palette.bridgeDark;
       c.fillRect((bx - 1.62) * S, rtop - S * 0.35, S * 0.18, rh + S * 0.7);
       c.fillRect((bx + 1.44) * S, rtop - S * 0.35, S * 0.18, rh + S * 0.7);
     }
     const tree = (x: number, y: number) => {
-      c.fillStyle = 'rgba(0,0,0,0.18)';
+      c.fillStyle = 'rgba(0,0,0,0.16)';
       c.beginPath();
       c.ellipse(x * S, (y + 0.35) * S, 0.55 * S, 0.25 * S, 0, 0, 7);
       c.fill();
-      c.fillStyle = '#7a5532';
+      c.fillStyle = Palette.trunk;
       c.fillRect((x - 0.1) * S, (y - 0.05) * S, 0.2 * S, 0.45 * S);
-      c.fillStyle = '#2f8a43';
+      c.fillStyle = Palette.canopy;
       c.beginPath();
       c.arc(x * S, (y - 0.3) * S, 0.5 * S, 0, 7);
       c.fill();
-      c.fillStyle = '#3aa352';
+      c.fillStyle = Palette.canopyLite;
       c.beginPath();
       c.arc((x - 0.12) * S, (y - 0.42) * S, 0.3 * S, 0, 7);
       c.fill();
@@ -163,8 +166,8 @@ export class Renderer {
       tree(0.35, y);
       tree(17.65, y);
     }
-    c.strokeStyle = 'rgba(0,0,0,0.25)';
-    c.lineWidth = S * 0.1;
+    c.strokeStyle = Palette.border;
+    c.lineWidth = S * Stroke.base;
     c.strokeRect(0, 0, ARENA_W * S, ARENA_H * S);
   }
 
@@ -190,10 +193,10 @@ export class Renderer {
         const isTower = t.kind === 'tower';
         const mine = t.side === 0;
         if (this.fx.textCount < 24 && (isTower || e.dmg >= 30)) {
-          const col = isTower ? '#ffd34d' : mine ? '#ff8a8a' : '#ffffff';
+          const col = isTower ? Palette.crown : mine ? Palette.teamEnemyLite : Palette.white;
           this.fx.damage(e.x * this.cs, (e.y - t.r - 0.2) * this.cs, e.dmg, { color: col, crit: e.dmg >= 150 });
         }
-        this.fx.hit(e.x * this.cs, e.y * this.cs, isTower ? '#e9e3cf' : '#ffe9a8');
+        this.fx.hit(e.x * this.cs, e.y * this.cs, isTower ? Palette.bone : Palette.crownLite);
         if (isTower) this.fx.shake(0.12);
         break;
       }
@@ -202,7 +205,7 @@ export class Renderer {
         const big = u.r > 0.7;
         const n = big ? 22 : 8;
         for (let i = 0; i < n; i++)
-          this.dot(u.x, u.y, rnd(-3, 3) * (big ? 1.5 : 1), rnd(-4, 0.5), rnd(0.35, 0.8), rnd(0.15, 0.4) * (big ? 1.6 : 1), i % 2 ? '#f1f1f1' : u.side === 0 ? '#7fb2ff' : '#ff8d96', 7);
+          this.dot(u.x, u.y, rnd(-3, 3) * (big ? 1.5 : 1), rnd(-4, 0.5), rnd(0.35, 0.8), rnd(0.15, 0.4) * (big ? 1.6 : 1), i % 2 ? Palette.paper : u.side === 0 ? Palette.teamPlayerLite : Palette.teamEnemyLite, 7);
         this.ring(u.x, u.y, 0.2, 1.2 + u.r, 0.4, 'rgba(255,255,255,0.7)');
         if (big) this.fx.shake(0.15);
         break;
@@ -224,7 +227,7 @@ export class Renderer {
           life: 1.8,
           max: 1.8,
           size: t.king ? 2.3 : 1.7,
-          color: crownSide === 0 ? '#ffd34d' : '#ff6a76',
+          color: crownSide === 0 ? Palette.crown : Palette.defeat,
           grav: 0,
           shrink: false,
           kind: 'crown',
@@ -235,7 +238,7 @@ export class Renderer {
         const t = e.tower;
         this.kingWakeT.set(t.id, 0.9);
         this.ring(t.x, t.y, 1, 4, 0.7, 'rgba(255,224,120,0.95)');
-        this.text('!', t.x, t.y - 2.6, '#ffd34d', 1.8, 1.0);
+        this.text('!', t.x, t.y - 2.6, Palette.crown, 1.8, 1.0);
         break;
       }
       case 'spell': {
@@ -244,11 +247,11 @@ export class Renderer {
           for (let i = 0; i < 40; i++) {
             const a = Math.random() * Math.PI * 2;
             const sp = rnd(1, 7) * (e.radius / 2.4);
-            this.dot(e.x, e.y, Math.cos(a) * sp, Math.sin(a) * sp * 0.8 - 1.5, rnd(0.3, 0.8), rnd(0.2, 0.5), ['#fff6c2', '#ffb02e', '#ff6a1a', '#e8431a'][i % 4], 4);
+            this.dot(e.x, e.y, Math.cos(a) * sp, Math.sin(a) * sp * 0.8 - 1.5, rnd(0.3, 0.8), rnd(0.2, 0.5), [Palette.spellCore, Palette.spell, Palette.spellHot, '#C43818'][i % 4], 4);
           }
-          this.fx.shockwave(e.x * this.cs, e.y * this.cs, e.radius * this.cs * 1.2, '#ffb02e');
+          this.fx.shockwave(e.x * this.cs, e.y * this.cs, e.radius * this.cs * 1.2, Palette.spell);
         } else {
-          for (let i = 0; i < 8; i++) this.dot(e.x, e.y, rnd(-3, 3), rnd(-3, 1), rnd(0.2, 0.45), rnd(0.15, 0.3), i % 2 ? '#ffb02e' : '#4a4f5e', 4);
+          for (let i = 0; i < 8; i++) this.dot(e.x, e.y, rnd(-3, 3), rnd(-3, 1), rnd(0.2, 0.45), rnd(0.15, 0.3), i % 2 ? Palette.spell : Palette.metal, 4);
           this.ring(e.x, e.y, 0.2, e.radius + 0.2, 0.3, 'rgba(255,190,90,0.8)');
         }
         break;
@@ -409,45 +412,45 @@ export class Renderer {
     ctx.translate(x, y + t.r * 0.6);
     ctx.scale(0.86, 0.86);
     ctx.translate(0, -t.r * 0.6);
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillStyle = Palette.shadow;
     ctx.beginPath();
     ctx.ellipse(0.1, t.r * 0.55, t.r * 1.1, t.r * 0.6, 0, 0, 7);
     ctx.fill();
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 0.1;
-    ctx.strokeStyle = '#1a1f2e';
+    ctx.lineWidth = Stroke.base;
+    ctx.strokeStyle = Palette.ink;
     const w = t.r * 1.5;
-    ctx.fillStyle = '#9ea3b0';
+    ctx.fillStyle = Palette.stoneLo;
     ctx.beginPath();
     ctx.roundRect(-w / 1.5, -t.r * 0.35, (w / 1.5) * 2, t.r * 1.35, 0.25);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#b9bdca';
+    ctx.fillStyle = Palette.stone;
     ctx.fillRect(-w / 1.5 + 0.1, -t.r * 0.35 + 0.1, (w / 1.5) * 2 - 0.2, 0.18);
     ctx.fillStyle = dark;
     ctx.fillRect(-0.4, 0.15, 0.8, t.r * 0.8);
     ctx.fillStyle = col;
     ctx.fillRect(-0.28, 0.15, 0.56, t.r * 0.8);
     const tw = t.r * 0.78;
-    ctx.fillStyle = '#c9cdd8';
+    ctx.fillStyle = Palette.stoneHi;
     ctx.beginPath();
     ctx.roundRect(-tw, -t.r * 1.15, tw * 2, t.r * 0.95, 0.2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#b1b6c4';
+    ctx.fillStyle = Palette.stone;
     for (let i = -1; i <= 1; i++) {
       ctx.fillRect(i * tw * 0.7 - 0.18, -t.r * 1.35, 0.36, 0.28);
     }
     if (t.king) {
-      ctx.fillStyle = '#e8c35a';
+      ctx.fillStyle = Palette.crown;
       ctx.beginPath();
       ctx.roundRect(-tw * 0.6, -t.r * 1.7, tw * 1.2, 0.8, 0.2);
       ctx.fill();
       ctx.stroke();
-      drawCrown(ctx, 0, -t.r * 2.0 - Math.sin(this.time * 3) * 0.05, 0.6, '#ffd34d');
+      drawCrown(ctx, 0, -t.r * 2.0 - Math.sin(this.time * 3) * 0.05, 0.6, Palette.crown);
       if (!t.active) {
-        ctx.fillStyle = '#1a1f2e';
-        ctx.font = `bold 0.7px sans-serif`;
+        ctx.fillStyle = Palette.ink;
+        ctx.font = `700 0.7px ${Type.ui}`;
         ctx.textAlign = 'center';
         ctx.fillText('z', tw * 0.9, -t.r * 1.5 + Math.sin(this.time * 2) * 0.1);
         ctx.fillText('z', tw * 1.3, -t.r * 1.9 + Math.sin(this.time * 2 + 1) * 0.1);
@@ -470,7 +473,7 @@ export class Renderer {
     }
     const tgt = t.target;
     const ang = tgt ? Math.atan2(tgt.y - t.y, tgt.x - t.x) : t.side === 0 ? -Math.PI / 2 : Math.PI / 2;
-    ctx.fillStyle = '#2b3140';
+    ctx.fillStyle = Palette.metal;
     ctx.save();
     ctx.translate(0, -t.r * 0.7);
     ctx.rotate(ang);
@@ -515,11 +518,11 @@ export class Renderer {
     ctx.fillStyle = 'rgba(255,255,255,0.28)';
     ctx.fillRect(x, yy, w * f, h * 0.35);
     ctx.fillStyle = '#fff';
-    ctx.font = 'bold 0.52px system-ui, sans-serif';
+    ctx.font = `800 0.52px ${Type.ui}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-    ctx.lineWidth = 0.12;
+    ctx.lineWidth = Stroke.medium;
     const txt = String(Math.ceil(t.hp));
     ctx.strokeText(txt, t.x, yy + h / 2 + 0.03);
     ctx.fillText(txt, t.x, yy + h / 2 + 0.03);
@@ -603,29 +606,29 @@ export class Renderer {
         ctx.fill();
       } else if (p.style === 'fire') {
         const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 0.55);
-        g.addColorStop(0, '#fff6c2');
-        g.addColorStop(0.5, '#ffb02e');
-        g.addColorStop(1, 'rgba(232,67,26,0)');
+        g.addColorStop(0, Palette.spellCore);
+        g.addColorStop(0.5, Palette.spell);
+        g.addColorStop(1, 'rgba(224,90,40,0)');
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(0, 0, 0.55, 0, 7);
         ctx.fill();
-        if (Math.random() < 0.6) this.dot(x, y, rnd(-0.5, 0.5), rnd(-0.5, 0.5), 0.3, 0.2, '#ff8a2e', 0);
+        if (Math.random() < 0.6) this.dot(x, y, rnd(-0.5, 0.5), rnd(-0.5, 0.5), 0.3, 0.2, Palette.spell, 0);
       } else if (p.style === 'bomb') {
         const lift = Math.sin(Math.min(1, Math.hypot(p.tx - x, p.ty - y) / 4) * Math.PI) * 0.8;
         ctx.translate(0, -lift);
-        ctx.fillStyle = '#232733';
+        ctx.fillStyle = Palette.ink;
         ctx.beginPath();
         ctx.arc(0, 0, 0.3, 0, 7);
         ctx.fill();
-        ctx.fillStyle = '#ffd34d';
+        ctx.fillStyle = Palette.crown;
         ctx.beginPath();
         ctx.arc(0.12, -0.3, 0.1, 0, 7);
         ctx.fill();
       } else {
-        ctx.fillStyle = p.card === 'tower' ? '#ffe9a8' : '#2b3140';
-        ctx.strokeStyle = '#1a1f2e';
-        ctx.lineWidth = 0.06;
+        ctx.fillStyle = p.card === 'tower' ? Palette.crownLite : Palette.metal;
+        ctx.strokeStyle = Palette.ink;
+        ctx.lineWidth = Stroke.hair;
         ctx.beginPath();
         ctx.arc(0, 0, p.card === 'tower' ? 0.2 : 0.28, 0, 7);
         ctx.fill();
@@ -640,14 +643,14 @@ export class Renderer {
     for (const s of this.game!.spells) {
       const k = 1 - s.t / s.t0;
       const def = CARDS[s.card].spell!;
-      ctx.strokeStyle = 'rgba(255,90,60,0.9)';
-      ctx.lineWidth = 0.12;
+      ctx.strokeStyle = 'rgba(224,90,40,0.9)';
+      ctx.lineWidth = Stroke.medium;
       ctx.setLineDash([0.4, 0.3]);
       ctx.beginPath();
       ctx.arc(s.x, s.y, def.radius * (1.1 - k * 0.1), 0, 7);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = `rgba(255,90,60,${0.1 + k * 0.2})`;
+      ctx.fillStyle = `rgba(224,90,40,${0.1 + k * 0.2})`;
       ctx.beginPath();
       ctx.arc(s.x, s.y, def.radius, 0, 7);
       ctx.fill();
@@ -658,7 +661,7 @@ export class Renderer {
       ctx.scale(1 / this.S, 1 / this.S);
       drawSprite(ctx, 'fireball', x * this.S, y * this.S, this.S * sc, { team: 0, t: this.time, face: 1, noShadow: true, noRing: true });
       ctx.restore();
-      this.dot(x, y, rnd(-0.6, 0.6), rnd(-0.6, 0.6), 0.35, 0.3, '#ff8a2e', 0);
+      this.dot(x, y, rnd(-0.6, 0.6), rnd(-0.6, 0.6), 0.35, 0.3, Palette.spell, 0);
     }
   }
 
@@ -742,7 +745,7 @@ export class Renderer {
       } else if (p.kind === 'text') {
         ctx.globalAlpha = Math.min(1, k * 2.2);
         const pop = 1 + Math.max(0, k - 0.8) * 3;
-        ctx.font = `800 ${p.size * pop}px system-ui, sans-serif`;
+        ctx.font = `800 ${p.size * pop}px ${Type.ui}`;
         ctx.textAlign = 'center';
         ctx.lineWidth = 0.14;
         ctx.strokeStyle = 'rgba(20,20,40,0.9)';

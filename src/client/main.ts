@@ -887,7 +887,7 @@ function wireMenu() {
     togglePause();
   });
   const mute = $('btnMute');
-  const mi = () => (mute.innerHTML = sfx.isMuted ? '&#128263;' : '&#128266;');
+  const mi = () => (mute.textContent = sfx.isMuted ? 'MUT' : 'AUD');
   mi();
   mute.addEventListener('click', () => {
     sfx.unlock();

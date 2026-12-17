@@ -35,10 +35,10 @@ export default function Home() {
         </div>
         <div id="topBtns">
           <button id="btnMute" className="icon" aria-label="Sound">
-            &#128266;
+            AUD
           </button>
           <button id="btnPause" className="icon" aria-label="Pause">
-            &#10074;&#10074;
+            II
           </button>
         </div>
       </header>
@@ -74,7 +74,9 @@ export default function Home() {
         <div className="menuBg" />
         <div className="menuBody">
           <div className="logo">
-            <span className="logoCrown">&#9819;</span>
+            <svg className="logoCrown" viewBox="-1.3 -1.1 2.6 2" aria-hidden="true">
+              <path d="M-1 .7L-1.1-.6-.5-.1 0-.9.5-.1 1.1-.6 1 .7z" />
+            </svg>
             <h1>
               CROWN
               <br />
