@@ -247,8 +247,20 @@ function banner(text: string, color = '#fff') {
   const b = $('banner');
   b.textContent = text;
   b.style.color = color;
+  b.style.fontSize = '';
+  b.style.letterSpacing = '';
   b.classList.remove('show');
   void b.offsetWidth;
+  /* Fit wide callouts inside the arena frame (mobile-safe). */
+  const maxW = Math.max(120, b.clientWidth - 4);
+  let size = parseFloat(getComputedStyle(b).fontSize) || 24;
+  b.style.whiteSpace = 'pre-line';
+  const fits = () => b.scrollWidth <= maxW + 1;
+  while (size > 13 && !fits()) {
+    size -= 1;
+    b.style.fontSize = size + 'px';
+    b.style.letterSpacing = Math.max(0.01, 0.03 - (24 - size) * 0.002) + 'em';
+  }
   b.classList.add('show');
 }
 
@@ -592,7 +604,7 @@ function startMatch(seed?: number) {
   resize();
   banner('FIGHT!', '#fff');
   say('Tap a card, then tap the arena — or drag', 2600);
-  (window as any).__royale = { game, ai, renderer, skill, matchStrength, myDeck };
+  (window as any).__royale = { game, ai, renderer, skill, matchStrength, myDeck, banner, say };
 }
 
 function refreshDeckPreview() {
