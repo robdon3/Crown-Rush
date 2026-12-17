@@ -707,6 +707,8 @@ function showResult() {
   const t = $('resTitle');
   t.textContent = w === 0 ? 'VICTORY' : w === null ? 'DRAW' : 'DEFEAT';
   t.className = w === 0 ? 'win' : w === null ? 'draw' : 'lose';
+  t.style.fontSize = '';
+  t.style.letterSpacing = '';
   const slots = (n: number, cls: string) => `<div class="rc ${cls}"><span>${cls === 'me' ? 'YOU' : 'ENEMY'}</span><div class="slots">${[0, 1, 2]
     .map((i) => `<svg viewBox="-1.3 -1.1 2.6 2" class="${i < n ? 'on' : ''}" style="animation-delay:${0.3 + i * 0.25}s"><path d="M-1 .7L-1.1-.6-.5-.1 0-.9.5-.1 1.1-.6 1 .7z"/></svg>`)
     .join('')}</div></div>`;

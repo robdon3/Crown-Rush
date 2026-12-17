@@ -200,7 +200,7 @@ body {
   letter-spacing: clamp(0.01em, 0.35cqi, 0.045em);
   line-height: 1.05;
   white-space: pre-line;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
   word-break: normal;
   color: #fff;
   text-shadow:
@@ -594,13 +594,15 @@ h1 {
 }
 button.big {
   font-family: var(--font-display);
-  font-size: 26px;
+  font-size: clamp(20px, 6.2cqi, 26px);
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   color: #fff;
   border: var(--stroke-ui-heavy) solid #fff;
   border-radius: 16px;
-  padding: 14px 54px;
+  padding: 14px clamp(28px, 10cqi, 54px);
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
   background: linear-gradient(180deg, var(--team-player-lite, #4a91b0), var(--team-player));
   background: linear-gradient(180deg, #4a91b0, var(--team-player));
   box-shadow:
@@ -737,15 +739,17 @@ button.ghost {
 #resTitle,
 #pauseTitle {
   font-family: var(--font-display);
-  font-size: clamp(36px, 14cqi, 56px);
+  font-size: clamp(30px, 10.5cqi, 52px);
   font-weight: 800;
-  letter-spacing: clamp(0.02em, 0.4cqi, 0.06em);
+  letter-spacing: 0.015em;
   line-height: 0.95;
   max-width: 100%;
-  padding: 0 var(--space-sm);
+  width: 100%;
+  padding: 0 var(--space-xs);
   box-sizing: border-box;
   text-align: center;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
   text-shadow:
     0 5px 0 var(--ink),
     0 0 30px currentColor;
