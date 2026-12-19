@@ -1,8 +1,15 @@
-import { ARENA_H, ARENA_W, BRIDGES, CARDS, CardId, RIVER_HALF, RIVER_Y } from '../sim/balance';
+/**
+ * Arena renderer.
+ *
+ * One rule separates the board from the pieces: anything you can fight with or
+ * against carries the ink contour (units, towers, projectiles); scenery never
+ * does. The floor stays one quiet value so both teams sit clear of it.
+ */
+import { ARENA_H, ARENA_W, BRIDGES, BRIDGE_HALF, CARDS, CardId, RIVER_HALF, RIVER_Y } from '../sim/balance';
 import { Game, GameEvent, Tower, Unit } from '../sim/game';
-import { drawCrown, drawSprite, TEAM, TEAM_DARK } from './art';
+import { drawCrown, drawRubble, drawSprite, drawTower, drawnRadius, spriteTop } from './art';
 import { Fx } from './fx';
-import { Palette, Stroke, Type } from './tokens';
+import { Palette, Scale, Stroke, TEAM, TEAM_BAR, TEAM_DARK, TEAM_STONE, Type, alpha, canvasFont } from './tokens';
 
 export interface Preview {
   card: CardId;
@@ -23,14 +30,19 @@ interface Particle {
   color: string;
   grav: number;
   shrink: boolean;
-  kind: 'dot' | 'ring' | 'text' | 'square' | 'star' | 'crown';
+  kind: 'dot' | 'ring' | 'text' | 'crown';
   text?: string;
   grow?: number;
-  rot?: number;
-  vr?: number;
+  /** crown only: true = gold foil (the player's), false = flat team colour */
+  foil?: boolean;
 }
 
+const TAU = Math.PI * 2;
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+const RUBBLE_SEEDS = [0.1, 0.5, 0.9, 0.3, 0.7, 0.2, 0.6];
+/** Bridge decks overhang the banks by this much, in tiles. */
+const BRIDGE_LIP = 0.42;
+const BANK = 0.3;
 
 export class Renderer {
   canvas: HTMLCanvasElement;
@@ -88,88 +100,163 @@ export class Renderer {
     this.confetti = false;
   }
 
+  /* ---------------------------------------------------------------- board */
+
+  /** The static board: floor, lanes, banks, river bed, bridges, shrubs. Drawn once per resize. */
   private drawBackground() {
     const c = this.bg.getContext('2d')!;
     const S = this.S;
-    /* Low-saturation analogous floor — generous, uncluttered lane feel */
-    for (let y = 0; y < ARENA_H; y++) {
-      for (let x = 0; x < ARENA_W; x++) {
-        const alt = (x + y) % 2 === 0;
-        c.fillStyle = alt ? Palette.floorA : Palette.floorB;
-        c.fillRect(x * S, y * S, S + 1, S + 1);
+    const W = ARENA_W * S;
+    const H = ARENA_H * S;
+    const hair = Math.max(1, S * Stroke.hair);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.lineCap = 'butt';
+
+    /* Floor: one value edge to edge. */
+    c.fillStyle = Palette.floor;
+    c.fillRect(0, 0, W, H);
+
+    /* Texture, kept to a whisper: a fixed scatter of flecks one step darker than the floor. */
+    let seed = 20250;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    c.fillStyle = Palette.floorSpeck;
+    for (let i = 0; i < 220; i++) {
+      const x = rand() * ARENA_W;
+      const y = rand() * ARENA_H;
+      const r = 0.025 + rand() * 0.035;
+      c.beginPath();
+      c.ellipse(x * S, y * S, r * S * 1.7, r * S, 0, 0, TAU);
+      c.fill();
+    }
+
+    /* Tile seams — the deployment grid, visible when you look for it. */
+    c.strokeStyle = Palette.floorSeam;
+    c.lineWidth = hair;
+    c.beginPath();
+    for (let x = 1; x < ARENA_W; x++) {
+      c.moveTo(x * S, 0);
+      c.lineTo(x * S, H);
+    }
+    for (let y = 1; y < ARENA_H; y++) {
+      c.moveTo(0, y * S);
+      c.lineTo(W, y * S);
+    }
+    c.stroke();
+
+    /* Paved lanes and the two king's courts, one continuous shape per board. */
+    const road = new Path2D();
+    for (const bx of BRIDGES) road.roundRect((bx - BRIDGE_HALF) * S, 3 * S, BRIDGE_HALF * 2 * S, (ARENA_H - 6) * S, S * 0.4);
+    road.roundRect(2 * S, 3 * S, 14 * S, 2 * S, S * 0.4);
+    road.roundRect(2 * S, (ARENA_H - 5) * S, 14 * S, 2 * S, S * 0.4);
+    c.fillStyle = Palette.lane;
+    c.fill(road);
+    c.save();
+    c.clip(road);
+    c.strokeStyle = Palette.laneSeam;
+    c.lineWidth = hair;
+    c.beginPath();
+    for (let y = 3; y <= ARENA_H - 3; y++) {
+      /* running bond: joints step half a paver on alternate courses */
+      c.moveTo(2 * S, y * S);
+      c.lineTo(16 * S, y * S);
+      for (let x = 2 + (y % 2 ? 0.75 : 0); x < 16; x += 1.5) {
+        c.moveTo(x * S, y * S);
+        c.lineTo(x * S, (y + 1) * S);
       }
     }
-    c.fillStyle = Palette.floorEnemyTint;
-    c.fillRect(0, 0, ARENA_W * S, (RIVER_Y - RIVER_HALF) * S);
-    c.fillStyle = Palette.floorPlayerTint;
-    c.fillRect(0, (RIVER_Y + RIVER_HALF) * S, ARENA_W * S, ARENA_H * S);
-    /* Soft lane paths — repetition without clutter */
-    for (const bx of BRIDGES) {
-      c.fillStyle = Palette.path;
-      c.beginPath();
-      c.roundRect((bx - 1.5) * S, 3.5 * S, 3 * S, (ARENA_H - 7) * S, S * 0.6);
-      c.fill();
-      c.fillStyle = Palette.pathDark;
-      for (let y = 4; y < ARENA_H - 4; y += 2) c.fillRect((bx - 1.2) * S, y * S, 2.4 * S, S * 0.25);
-    }
-    c.fillStyle = Palette.path;
-    c.beginPath();
-    c.roundRect(5.5 * S, 3 * S, 7 * S, 2.8 * S, S * 0.6);
-    c.roundRect(5.5 * S, (ARENA_H - 5.8) * S, 7 * S, 2.8 * S, S * 0.6);
-    c.fill();
+    c.stroke();
+    c.restore();
+
+    /* River: pale banks, a mid-value channel, and a shadow under the near bank so the water sits below the board. */
     const rtop = (RIVER_Y - RIVER_HALF) * S;
     const rh = RIVER_HALF * 2 * S;
     c.fillStyle = Palette.bank;
-    c.fillRect(0, rtop - S * 0.28, ARENA_W * S, rh + S * 0.56);
+    c.fillRect(0, rtop - BANK * S, W, rh + BANK * 2 * S);
+    c.fillStyle = Palette.bankShade;
+    c.fillRect(0, rtop - BANK * S - hair, W, hair);
+    c.fillRect(0, rtop + rh + BANK * S, W, hair);
     const g = c.createLinearGradient(0, rtop, 0, rtop + rh);
     g.addColorStop(0, Palette.riverTop);
     g.addColorStop(1, Palette.riverBot);
     c.fillStyle = g;
-    c.fillRect(0, rtop, ARENA_W * S, rh);
-    c.fillStyle = Palette.riverFoam;
-    for (let i = 0; i < 40; i++) {
-      c.fillRect(((i * 7.31) % ARENA_W) * S, rtop + (((i * 3.7) % 1.8) + 0.1) * S, S * 1.2, S * 0.08);
-    }
+    c.fillRect(0, rtop, W, rh);
+    c.fillStyle = alpha(Palette.ink, 0.2);
+    c.fillRect(0, rtop, W, S * 0.14);
+    c.fillStyle = Palette.bankShade;
+    c.fillRect(0, rtop + rh - hair, W, hair);
+
+    /* Bridges: the same pavers as the lanes, lifted a value step and railed. */
     for (const bx of BRIDGES) {
+      const x0 = (bx - BRIDGE_HALF) * S;
+      const y0 = rtop - BRIDGE_LIP * S;
+      const bw = BRIDGE_HALF * 2 * S;
+      const bh = rh + BRIDGE_LIP * 2 * S;
+      c.fillStyle = alpha(Palette.ink, 0.22);
+      c.fillRect(x0 + S * 0.22, rtop, bw, rh);
       c.fillStyle = Palette.bridge;
-      c.fillRect((bx - 1.5) * S, rtop - S * 0.35, 3 * S, rh + S * 0.7);
-      c.strokeStyle = Palette.bridgeDark;
-      c.lineWidth = Math.max(1, S * Stroke.hair);
-      for (let i = 0; i < 8; i++) {
-        const y = rtop - S * 0.35 + ((rh + S * 0.7) * (i + 0.5)) / 8;
-        c.beginPath();
-        c.moveTo((bx - 1.5) * S, y);
-        c.lineTo((bx + 1.5) * S, y);
-        c.stroke();
+      c.fillRect(x0, y0, bw, bh);
+      c.strokeStyle = Palette.bridgeJoint;
+      c.lineWidth = hair;
+      c.beginPath();
+      for (let i = 1; i < 6; i++) {
+        const y = y0 + (bh * i) / 6;
+        c.moveTo(x0, y);
+        c.lineTo(x0 + bw, y);
+        for (let x = i % 2 ? 0.75 : 1.5; x < BRIDGE_HALF * 2; x += 1.5) {
+          c.moveTo(x0 + x * S, y);
+          c.lineTo(x0 + x * S, y + bh / 6);
+        }
       }
-      c.fillStyle = Palette.bridgeDark;
-      c.fillRect((bx - 1.62) * S, rtop - S * 0.35, S * 0.18, rh + S * 0.7);
-      c.fillRect((bx + 1.44) * S, rtop - S * 0.35, S * 0.18, rh + S * 0.7);
+      c.stroke();
+      const rail = S * 0.2;
+      c.fillStyle = Palette.parapet;
+      c.fillRect(x0 - rail * 0.5, y0, rail, bh);
+      c.fillRect(x0 + bw - rail * 0.5, y0, rail, bh);
+      c.fillStyle = Palette.bridge;
+      for (const px of [x0, x0 + bw]) {
+        for (const py of [y0, y0 + bh]) {
+          c.beginPath();
+          c.roundRect(px - S * 0.2, py - S * 0.2, S * 0.4, S * 0.4, S * 0.08);
+          c.fill();
+          c.strokeStyle = Palette.parapet;
+          c.lineWidth = hair * 1.5;
+          c.stroke();
+        }
+      }
     }
-    const tree = (x: number, y: number) => {
-      c.fillStyle = 'rgba(0,0,0,0.16)';
+
+    /* Shrubs along both touchlines, wholly inside the board. */
+    const shrub = (x: number, y: number) => {
+      c.fillStyle = alpha(Palette.ink, 0.14);
       c.beginPath();
-      c.ellipse(x * S, (y + 0.35) * S, 0.55 * S, 0.25 * S, 0, 0, 7);
+      c.ellipse((x + 0.06) * S, (y + 0.3) * S, 0.46 * S, 0.2 * S, 0, 0, TAU);
       c.fill();
-      c.fillStyle = Palette.trunk;
-      c.fillRect((x - 0.1) * S, (y - 0.05) * S, 0.2 * S, 0.45 * S);
-      c.fillStyle = Palette.canopy;
+      c.fillStyle = Palette.shrubShade;
       c.beginPath();
-      c.arc(x * S, (y - 0.3) * S, 0.5 * S, 0, 7);
+      c.arc(x * S, y * S, 0.4 * S, 0, TAU);
       c.fill();
-      c.fillStyle = Palette.canopyLite;
+      c.fillStyle = Palette.shrub;
       c.beginPath();
-      c.arc((x - 0.12) * S, (y - 0.42) * S, 0.3 * S, 0, 7);
+      c.arc((x - 0.05) * S, (y - 0.07) * S, 0.33 * S, 0, TAU);
+      c.fill();
+      c.fillStyle = Palette.shrubLite;
+      c.beginPath();
+      c.arc((x - 0.12) * S, (y - 0.16) * S, 0.17 * S, 0, TAU);
       c.fill();
     };
-    for (const y of [8.5, 12.5, 19.5, 23.5]) {
-      tree(0.35, y);
-      tree(17.65, y);
+    for (const y of [9.5, 12.5, 19.5, 22.5]) {
+      shrub(0.55, y);
+      shrub(17.45, y);
     }
-    c.strokeStyle = Palette.border;
-    c.lineWidth = S * Stroke.base;
-    c.strokeRect(0, 0, ARENA_W * S, ARENA_H * S);
+
+    /* Each back line is trimmed in its owner's colour. */
+    c.fillStyle = TEAM[1];
+    c.fillRect(0, 0, W, S * 0.26);
+    c.fillStyle = TEAM[0];
+    c.fillRect(0, H - S * 0.26, W, S * 0.26);
   }
+
+  /* --------------------------------------------------------------- events */
 
   onEvent(e: GameEvent) {
     switch (e.type) {
@@ -184,7 +271,7 @@ export class Renderer {
       case 'attack': {
         if (e.ranged && e.src.kind === 'unit') {
           const u = e.src as Unit;
-          this.dot(u.x, u.y, 0, 0, 0.12, 0.35, '#fff3b0', 0);
+          this.dot(u.x, u.y - u.r * 0.4, 0, 0, 0.1, 0.28, Palette.spellCore, 0);
         }
         break;
       }
@@ -192,11 +279,11 @@ export class Renderer {
         const t = e.target;
         const isTower = t.kind === 'tower';
         const mine = t.side === 0;
-        if (this.fx.textCount < 24 && (isTower || e.dmg >= 30)) {
-          const col = isTower ? Palette.crown : mine ? Palette.teamEnemyLite : Palette.white;
+        if (this.fx.textCount < 10 && (isTower || e.dmg >= 30)) {
+          const col = isTower ? Palette.crownLite : mine ? Palette.teamEnemyLite : Palette.paper;
           this.fx.damage(e.x * this.cs, (e.y - t.r - 0.2) * this.cs, e.dmg, { color: col, crit: e.dmg >= 150 });
         }
-        this.fx.hit(e.x * this.cs, e.y * this.cs, isTower ? Palette.bone : Palette.crownLite);
+        this.fx.hit(e.x * this.cs, e.y * this.cs, isTower ? Palette.spellHot : Palette.spell);
         if (isTower) this.fx.shake(0.12);
         break;
       }
@@ -205,14 +292,14 @@ export class Renderer {
         const big = u.r > 0.7;
         const n = big ? 22 : 8;
         for (let i = 0; i < n; i++)
-          this.dot(u.x, u.y, rnd(-3, 3) * (big ? 1.5 : 1), rnd(-4, 0.5), rnd(0.35, 0.8), rnd(0.15, 0.4) * (big ? 1.6 : 1), i % 2 ? Palette.paper : u.side === 0 ? Palette.teamPlayerLite : Palette.teamEnemyLite, 7);
-        this.ring(u.x, u.y, 0.2, 1.2 + u.r, 0.4, 'rgba(255,255,255,0.7)');
+          this.dot(u.x, u.y, rnd(-3, 3) * (big ? 1.5 : 1), rnd(-4, 0.5), rnd(0.35, 0.8), rnd(0.12, 0.3) * (big ? 1.6 : 1), i % 2 ? TEAM_DARK[u.side] : TEAM[u.side], 7);
+        this.ring(u.x, u.y, 0.2, 1.2 + u.r, 0.4, alpha(Palette.ink, 0.55));
         if (big) this.fx.shake(0.15);
         break;
       }
       case 'tower': {
         const t = e.tower;
-        this.fx.towerCollapse(t.x * this.cs, t.y * this.cs, { size: t.r * this.cs * (t.king ? 1.6 : 1.3) });
+        this.fx.towerCollapse(t.x * this.cs, t.y * this.cs, { size: t.r * this.cs * (t.king ? 1.6 : 1.3), color: TEAM_STONE[t.side] });
         this.fx.shake(t.king ? 1 : 0.7);
         this.hitstop = t.king ? 0.45 : 0.22;
         const seeds = Array.from({ length: 7 }, () => Math.random());
@@ -226,8 +313,9 @@ export class Renderer {
           vy: -1.2,
           life: 1.8,
           max: 1.8,
-          size: t.king ? 2.3 : 1.7,
-          color: crownSide === 0 ? Palette.crown : Palette.defeat,
+          size: t.king ? 1.5 : 1.15,
+          color: TEAM[1],
+          foil: crownSide === 0,
           grav: 0,
           shrink: false,
           kind: 'crown',
@@ -237,22 +325,23 @@ export class Renderer {
       case 'kingWake': {
         const t = e.tower;
         this.kingWakeT.set(t.id, 0.9);
-        this.ring(t.x, t.y, 1, 4, 0.7, 'rgba(255,224,120,0.95)');
-        this.text('!', t.x, t.y - 2.6, Palette.crown, 1.8, 1.0);
+        this.ring(t.x, t.y, 1, 4, 0.7, Palette.crown);
+        this.text('!', t.x, t.y - 3.6, Palette.crownLite, 1.5, 1.0);
         break;
       }
       case 'spell': {
         const c = CARDS[e.card];
         if (c.kind === 'spell') {
+          const fire = [Palette.spellCore, Palette.spell, Palette.spellHot, Palette.spellDeep];
           for (let i = 0; i < 40; i++) {
-            const a = Math.random() * Math.PI * 2;
+            const a = Math.random() * TAU;
             const sp = rnd(1, 7) * (e.radius / 2.4);
-            this.dot(e.x, e.y, Math.cos(a) * sp, Math.sin(a) * sp * 0.8 - 1.5, rnd(0.3, 0.8), rnd(0.2, 0.5), [Palette.spellCore, Palette.spell, Palette.spellHot, '#C43818'][i % 4], 4);
+            this.dot(e.x, e.y, Math.cos(a) * sp, Math.sin(a) * sp * 0.8 - 1.5, rnd(0.3, 0.8), rnd(0.2, 0.5), fire[i % 4], 4);
           }
-          this.fx.shockwave(e.x * this.cs, e.y * this.cs, e.radius * this.cs * 1.2, Palette.spell);
+          this.fx.shockwave(e.x * this.cs, e.y * this.cs, e.radius * this.cs * 1.2, Palette.spellHot);
         } else {
-          for (let i = 0; i < 8; i++) this.dot(e.x, e.y, rnd(-3, 3), rnd(-3, 1), rnd(0.2, 0.45), rnd(0.15, 0.3), i % 2 ? Palette.spell : Palette.metal, 4);
-          this.ring(e.x, e.y, 0.2, e.radius + 0.2, 0.3, 'rgba(255,190,90,0.8)');
+          for (let i = 0; i < 8; i++) this.dot(e.x, e.y, rnd(-3, 3), rnd(-3, 1), rnd(0.2, 0.45), rnd(0.15, 0.3), i % 2 ? Palette.spellHot : Palette.iron, 4);
+          this.ring(e.x, e.y, 0.2, e.radius + 0.2, 0.3, Palette.spellHot);
         }
         break;
       }
@@ -263,9 +352,9 @@ export class Renderer {
     }
   }
 
-  dot(x: number, y: number, vx: number, vy: number, life: number, size: number, color: string, grav: number, shrink = true, square = false) {
+  dot(x: number, y: number, vx: number, vy: number, life: number, size: number, color: string, grav: number, shrink = true) {
     if (this.parts.length > 600) return;
-    this.parts.push({ x, y, vx, vy, life, max: life, size, color, grav, shrink, kind: square ? 'square' : 'dot', rot: Math.random() * 6, vr: rnd(-8, 8) });
+    this.parts.push({ x, y, vx, vy, life, max: life, size, color, grav, shrink, kind: 'dot' });
   }
   ring(x: number, y: number, r0: number, r1: number, life: number, color: string) {
     this.parts.push({ x, y, vx: 0, vy: 0, life, max: life, size: r0, grow: r1 - r0, color, grav: 0, shrink: false, kind: 'ring' });
@@ -284,7 +373,6 @@ export class Renderer {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.vy += p.grav * dt;
-      if (p.rot !== undefined && p.vr) p.rot += p.vr * dt;
       if (p.kind === 'text') texts++;
     }
     this.textCount = texts;
@@ -306,7 +394,9 @@ export class Renderer {
     return this.zoneCache;
   }
 
-  draw(alpha: number) {
+  /* ---------------------------------------------------------------- frame */
+
+  draw(a: number) {
     const g = this.game;
     const ctx = this.ctx;
     const S = this.S;
@@ -325,10 +415,23 @@ export class Renderer {
     ctx.save();
     ctx.scale(S, S);
     if (this.holdCard) this.drawZone(this.holdCard);
-    for (const t of g.towers) this.drawTower(t);
-    const list = g.units.slice().sort((a, b) => (a.flying === b.flying ? a.y - b.y : a.flying ? 1 : -1));
-    for (const u of list) this.drawUnit(u, alpha);
-    this.drawProjectiles(alpha);
+    for (const t of g.towers) if (t.dead) this.drawTower(t);
+    this.drawSpellMarks();
+    /* Standing pieces overlap by depth; flyers pass over everything. */
+    const ground: (Tower | Unit)[] = [];
+    const air: Unit[] = [];
+    for (const t of g.towers) if (!t.dead) ground.push(t);
+    for (const u of g.units) (u.flying ? air : ground).push(u);
+    const depth = (e: Tower | Unit) => (e.kind === 'tower' ? e.y + e.r * 0.5 : e.y);
+    ground.sort((p, q) => depth(p) - depth(q));
+    air.sort((p, q) => p.y - q.y);
+    for (const e of ground) {
+      if (e.kind === 'tower') this.drawTower(e);
+      else this.drawUnit(e, a);
+    }
+    for (const u of air) this.drawUnit(u, a);
+    for (const u of g.units) this.drawUnitBar(u, a);
+    this.drawProjectiles(a);
     this.drawSpells();
     if (this.preview) this.drawPreview();
     this.drawParts();
@@ -340,301 +443,357 @@ export class Renderer {
     this.fx.drawOverlay(ctx, this.canvas.width / this.dpr, this.canvas.height / this.dpr);
   }
 
+  /** Run a drawing in device pixels from inside the tile-space pass (sprites and type are specified in pixels). */
+  private px(fn: (S: number) => void) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.scale(1 / this.S, 1 / this.S);
+    fn(this.S);
+    ctx.restore();
+  }
+
+  /** Outlined type on the board. `size` is in tiles. */
+  private label(s: string, x: number, y: number, size: number, fill: string, role: 'ui' | 'display' = 'ui') {
+    const ctx = this.ctx;
+    this.px((S) => {
+      ctx.font = canvasFont(role, size * S, role === 'ui' ? Type.weight.numeral : Type.weight.displayHeavy);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Stroke.bold * S;
+      ctx.strokeStyle = Stroke.color;
+      ctx.strokeText(s, x * S, y * S);
+      ctx.fillStyle = fill;
+      ctx.fillText(s, x * S, y * S);
+    });
+  }
+
+  /** Drifting ripple marks, kept clear of the bridges. */
   private drawWater() {
     const ctx = this.ctx;
     const S = this.S;
     const rtop = (RIVER_Y - RIVER_HALF) * S;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, rtop, ARENA_W * S, RIVER_HALF * 2 * S);
+    let x0 = 0;
+    for (const bx of [...BRIDGES, ARENA_W + BRIDGE_HALF + 1]) {
+      const x1 = bx - BRIDGE_HALF - 0.12;
+      ctx.rect(x0 * S, rtop, (x1 - x0) * S, RIVER_HALF * 2 * S);
+      x0 = bx + BRIDGE_HALF + 0.34;
+    }
     ctx.clip();
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.lineWidth = S * 0.09;
-    for (let i = 0; i < 6; i++) {
-      const y = rtop + (0.3 + i * 0.32) * S;
+    ctx.strokeStyle = Palette.riverLine;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = S * Stroke.thin;
+    const span = ARENA_W + 2;
+    for (let i = 0; i < 16; i++) {
+      const row = i % 4;
+      const len = 0.5 + ((i * 37) % 10) / 14;
+      const drift = (((i * 2.63 + this.time * (0.22 + row * 0.05)) % span) + span) % span;
+      const x = (drift - 1) * S;
+      const y = rtop + (0.42 + row * 0.4) * S + Math.sin(this.time * 1.6 + i) * S * 0.03;
+      ctx.globalAlpha = 0.5 + 0.3 * Math.sin(this.time * 0.9 + i * 1.3);
       ctx.beginPath();
-      for (let x = 0; x <= ARENA_W * S; x += S * 0.5) {
-        const yy = y + Math.sin(x / S * 1.3 + this.time * 2 + i) * S * 0.07;
-        if (x === 0) ctx.moveTo(x, yy);
-        else ctx.lineTo(x, yy);
-      }
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + len * S * 0.5, y - S * 0.07, x + len * S, y);
       ctx.stroke();
     }
     ctx.restore();
-    ctx.fillStyle = '#9a6b3c';
-    for (const bx of BRIDGES) {
-      ctx.fillStyle = 'rgba(0,0,0,0)';
-      ctx.fillRect((bx - 1.5) * S, rtop, 3 * S, 0);
-    }
   }
 
+  /** While a card is held: a veil over where it can't go, and the player's own ground marked out tile by tile. */
   private drawZone(id: CardId) {
     const ctx = this.ctx;
     const card = CARDS[id];
     if (card.kind === 'spell') return;
     const z = this.zone(0, id);
-    const pulse = 0.2 + Math.sin(this.time * 5) * 0.05;
-    ctx.fillStyle = `rgba(255,255,255,${pulse})`;
+    const ok = (x: number, y: number) => x >= 0 && y >= 0 && x < ARENA_W && y < ARENA_H && z[y * ARENA_W + x];
+    ctx.fillStyle = alpha(Palette.ink, 0.34);
+    ctx.beginPath();
+    for (let y = 0; y < ARENA_H; y++) for (let x = 0; x < ARENA_W; x++) if (!ok(x, y)) ctx.rect(x, y, 1, 1);
+    ctx.fill();
+    ctx.fillStyle = alpha(Palette.paper, 0.13 + Math.sin(this.time * 5) * 0.05);
+    ctx.beginPath();
+    for (let y = 0; y < ARENA_H; y++) for (let x = 0; x < ARENA_W; x++) if (ok(x, y)) ctx.roundRect(x + 0.09, y + 0.09, 0.82, 0.82, 0.14);
+    ctx.fill();
+    /* one line around the whole zone rather than a box per tile */
+    ctx.strokeStyle = Palette.paper;
+    ctx.lineWidth = Stroke.base;
+    ctx.lineCap = 'square';
+    ctx.beginPath();
     for (let y = 0; y < ARENA_H; y++) {
-      for (let x = 0; x < ARENA_W; x++) if (z[y * ARENA_W + x]) ctx.fillRect(x + 0.03, y + 0.03, 0.94, 0.94);
+      for (let x = 0; x < ARENA_W; x++) {
+        if (!ok(x, y)) continue;
+        if (y > 0 && !ok(x, y - 1)) {
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + 1, y);
+        }
+        if (y < ARENA_H - 1 && !ok(x, y + 1)) {
+          ctx.moveTo(x, y + 1);
+          ctx.lineTo(x + 1, y + 1);
+        }
+        if (x > 0 && !ok(x - 1, y)) {
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y + 1);
+        }
+        if (x < ARENA_W - 1 && !ok(x + 1, y)) {
+          ctx.moveTo(x + 1, y);
+          ctx.lineTo(x + 1, y + 1);
+        }
+      }
     }
-    ctx.fillStyle = 'rgba(20,10,30,0.3)';
-    for (let y = 0; y < ARENA_H; y++) {
-      for (let x = 0; x < ARENA_W; x++) if (!z[y * ARENA_W + x]) ctx.fillRect(x, y, 1.01, 1.01);
-    }
+    ctx.stroke();
+    ctx.lineCap = 'butt';
   }
+
+  /* --------------------------------------------------------------- pieces */
 
   private drawTower(t: Tower) {
     const ctx = this.ctx;
-    const x = t.x;
-    const y = t.y;
     if (t.dead) {
-      const r = this.rubble.get(t.id);
-      ctx.fillStyle = 'rgba(0,0,0,0.25)';
-      ctx.beginPath();
-      ctx.ellipse(x, y + 0.2, t.r * 0.95, t.r * 0.7, 0, 0, 7);
-      ctx.fill();
-      const seeds = r?.seeds ?? [0.1, 0.5, 0.9, 0.3, 0.7, 0.2, 0.6];
-      seeds.forEach((s, i) => {
-        const a = s * 6.28 + i;
-        ctx.fillStyle = ['#7a756a', '#a29b8a', '#5f5b52'][i % 3];
-        ctx.beginPath();
-        ctx.arc(x + Math.cos(a) * t.r * 0.6 * s, y + Math.sin(a) * t.r * 0.45 + 0.1, 0.25 + s * 0.3, 0, 7);
-        ctx.fill();
-      });
+      const seeds = this.rubble.get(t.id)?.seeds ?? RUBBLE_SEEDS;
+      this.px((S) => drawRubble(ctx, t.x * S, t.y * S, t.r * S, t.side, S, seeds));
       return;
     }
-    const flash = t.flash > 0 ? Math.min(1, t.flash * 8) : 0;
-    const recoil = t.recoil > 0 ? t.recoil * 1.5 : 0;
-    const col = TEAM[t.side];
-    const dark = TEAM_DARK[t.side];
-    ctx.save();
-    ctx.translate(x, y + t.r * 0.6);
-    ctx.scale(0.86, 0.86);
-    ctx.translate(0, -t.r * 0.6);
-    ctx.fillStyle = Palette.shadow;
-    ctx.beginPath();
-    ctx.ellipse(0.1, t.r * 0.55, t.r * 1.1, t.r * 0.6, 0, 0, 7);
-    ctx.fill();
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = Stroke.base;
-    ctx.strokeStyle = Palette.ink;
-    const w = t.r * 1.5;
-    ctx.fillStyle = Palette.stoneLo;
-    ctx.beginPath();
-    ctx.roundRect(-w / 1.5, -t.r * 0.35, (w / 1.5) * 2, t.r * 1.35, 0.25);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = Palette.stone;
-    ctx.fillRect(-w / 1.5 + 0.1, -t.r * 0.35 + 0.1, (w / 1.5) * 2 - 0.2, 0.18);
-    ctx.fillStyle = dark;
-    ctx.fillRect(-0.4, 0.15, 0.8, t.r * 0.8);
-    ctx.fillStyle = col;
-    ctx.fillRect(-0.28, 0.15, 0.56, t.r * 0.8);
-    const tw = t.r * 0.78;
-    ctx.fillStyle = Palette.stoneHi;
-    ctx.beginPath();
-    ctx.roundRect(-tw, -t.r * 1.15, tw * 2, t.r * 0.95, 0.2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = Palette.stone;
-    for (let i = -1; i <= 1; i++) {
-      ctx.fillRect(i * tw * 0.7 - 0.18, -t.r * 1.35, 0.36, 0.28);
-    }
-    if (t.king) {
-      ctx.fillStyle = Palette.crown;
-      ctx.beginPath();
-      ctx.roundRect(-tw * 0.6, -t.r * 1.7, tw * 1.2, 0.8, 0.2);
-      ctx.fill();
-      ctx.stroke();
-      drawCrown(ctx, 0, -t.r * 2.0 - Math.sin(this.time * 3) * 0.05, 0.6, Palette.crown);
-      if (!t.active) {
-        ctx.fillStyle = Palette.ink;
-        ctx.font = `700 0.7px ${Type.ui}`;
-        ctx.textAlign = 'center';
-        ctx.fillText('z', tw * 0.9, -t.r * 1.5 + Math.sin(this.time * 2) * 0.1);
-        ctx.fillText('z', tw * 1.3, -t.r * 1.9 + Math.sin(this.time * 2 + 1) * 0.1);
-      }
-    } else {
-      ctx.fillStyle = dark;
-      ctx.beginPath();
-      ctx.moveTo(-tw * 1.0, -t.r * 1.15);
-      ctx.lineTo(0, -t.r * 1.9);
-      ctx.lineTo(tw * 1.0, -t.r * 1.15);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.moveTo(-tw * 0.55, -t.r * 1.15);
-      ctx.lineTo(0, -t.r * 1.9);
-      ctx.lineTo(tw * 0.55, -t.r * 1.15);
-      ctx.fill();
-    }
     const tgt = t.target;
-    const ang = tgt ? Math.atan2(tgt.y - t.y, tgt.x - t.x) : t.side === 0 ? -Math.PI / 2 : Math.PI / 2;
-    ctx.fillStyle = Palette.metal;
-    ctx.save();
-    ctx.translate(0, -t.r * 0.7);
-    ctx.rotate(ang);
-    ctx.fillRect(0.1 - recoil, -0.18, t.r * 0.8, 0.36);
-    ctx.restore();
-    const wk = this.kingWakeT.get(t.id);
-    if (wk) {
-      ctx.globalAlpha = Math.min(1, wk);
-      ctx.fillStyle = 'rgba(255,230,140,0.5)';
-      ctx.beginPath();
-      ctx.arc(0, -t.r * 0.5, t.r * 1.3, 0, 7);
-      ctx.fill();
-      ctx.globalAlpha = 1;
+    const aim = tgt ? Math.atan2(tgt.y - t.y, tgt.x - t.x) : t.side === 0 ? -Math.PI / 2 : Math.PI / 2;
+    this.px((S) =>
+      drawTower(ctx, t.x * S, t.y * S, t.r * S, {
+        side: t.side,
+        king: t.king,
+        tile: S,
+        t: this.time,
+        aim,
+        recoil: t.recoil * 1.6,
+        flash: t.flash > 0 ? Math.min(1, t.flash * 8) : 0,
+        wake: this.kingWakeT.get(t.id),
+      }),
+    );
+    if (t.king && !t.active) {
+      /* asleep until provoked */
+      const R = t.r * Scale.tower;
+      for (let i = 0; i < 2; i++) {
+        const bob = Math.sin(this.time * 2 + i) * 0.08;
+        this.label('z', t.x + R * (1.02 + i * 0.3), t.y - R * (1.2 + i * 0.36) + bob, 0.6 + i * 0.16, Palette.paper, 'display');
+      }
     }
-    if (flash > 0) {
-      ctx.globalAlpha = flash * 0.7;
-      ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.roundRect(-w / 1.5, -t.r * 1.9, (w / 1.5) * 2, t.r * 2.9, 0.3);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    ctx.restore();
   }
 
   private drawTowerBar(t: Tower) {
     if (t.dead) return;
     const ctx = this.ctx;
     const w = t.king ? 2.9 : 2.5;
-    const h = 0.55;
+    const h = 0.5;
     const x = t.x - w / 2;
-    const yy = t.y + t.r * 1.0 + 0.3;
-    ctx.fillStyle = 'rgba(15,20,35,0.75)';
-    ctx.beginPath();
-    ctx.roundRect(x - 0.08, yy - 0.08, w + 0.16, h + 0.16, 0.2);
-    ctx.fill();
+    const yy = t.y + t.r * 1.0 + 0.24;
     const f = Math.max(0, t.hp / t.maxHp);
-    ctx.fillStyle = TEAM[t.side];
+    ctx.fillStyle = Stroke.color;
     ctx.beginPath();
-    ctx.roundRect(x, yy, w * f, h, 0.15);
+    ctx.roundRect(x - 0.09, yy - 0.09, w + 0.18, h + 0.18, 0.2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.28)';
-    ctx.fillRect(x, yy, w * f, h * 0.35);
-    ctx.fillStyle = '#fff';
-    ctx.font = `800 0.52px ${Type.ui}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-    ctx.lineWidth = Stroke.medium;
-    const txt = String(Math.ceil(t.hp));
-    ctx.strokeText(txt, t.x, yy + h / 2 + 0.03);
-    ctx.fillText(txt, t.x, yy + h / 2 + 0.03);
-    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = Palette.inkSoft;
+    ctx.beginPath();
+    ctx.roundRect(x, yy, w, h, 0.12);
+    ctx.fill();
+    if (f > 0) {
+      ctx.fillStyle = TEAM_BAR[t.side];
+      ctx.beginPath();
+      ctx.roundRect(x, yy, Math.max(0.2, w * f), h, 0.12);
+      ctx.fill();
+    }
+    this.label(String(Math.ceil(t.hp)), t.x, yy + h / 2 + 0.02, 0.52, Palette.paper);
+  }
+
+  private unitPos(u: Unit, a: number): [number, number] {
+    return [u.px + (u.x - u.px) * a, u.py + (u.y - u.py) * a];
   }
 
   private drawUnit(u: Unit, a: number) {
     const ctx = this.ctx;
-    const x = u.px + (u.x - u.px) * a;
-    const y = u.py + (u.y - u.py) * a;
+    const [x, y] = this.unitPos(u, a);
     const moving = Math.hypot(u.x - u.px, u.y - u.py) > 0.002;
     const deploying = u.deployT > 0;
     const k = deploying ? 1 - u.deployT / u.deployT0 : 1;
     const pop = deploying ? 0.5 + 0.5 * Math.min(1, k * 2) + Math.sin(k * Math.PI) * 0.15 : 1;
-    const vis = u.card === 'bones' || u.card === 'rats' ? 1.35 : 1.15;
-    const rad = u.r * this.S;
     const lunge = u.lungeT > 0 ? Math.sin((u.lungeT / 0.18) * Math.PI) : 0;
     const tgt = u.target;
     const aim = tgt ? Math.atan2(tgt.y - u.y, tgt.x - u.x) : u.side === 0 ? -Math.PI / 2 : Math.PI / 2;
-    ctx.save();
-    ctx.scale(1 / this.S, 1 / this.S);
-    const decay = u.building ? Math.max(0, u.hp / u.maxHp) : 1;
-    drawSprite(ctx, u.card, x * this.S, y * this.S, rad * vis * pop, {
-      team: u.side,
-      t: u.age + u.seed * 10,
-      face: u.facing,
-      lunge,
-      lx: u.lungeX,
-      ly: u.lungeY,
-      flash: u.flash,
-      moving,
-      aim,
-      alpha: deploying ? 0.55 + k * 0.45 : 1,
-    });
-    ctx.restore();
+    this.px((S) =>
+      drawSprite(ctx, u.card, x * S, y * S, drawnRadius(u.card, u.r) * S * pop, {
+        team: u.side,
+        t: u.age + u.seed * 10,
+        face: u.facing,
+        tile: S,
+        lunge,
+        lx: u.lungeX,
+        ly: u.lungeY,
+        flash: u.flash,
+        moving,
+        aim,
+        alpha: deploying ? 0.55 + k * 0.45 : 1,
+      }),
+    );
     if (deploying) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-      ctx.lineWidth = 0.14;
-      ctx.beginPath();
-      ctx.arc(x, y - (u.flying ? u.r * 1.1 : 0), u.r * 1.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k);
-      ctx.stroke();
+      /* deploy clock */
+      const r = u.r * 1.5;
+      ctx.lineCap = 'round';
+      for (const [w, col] of [[Stroke.bold, Stroke.color], [Stroke.thin, Palette.paper]] as const) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * k);
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
     }
-    if (u.hp < u.maxHp || u.building) {
-      const w = Math.max(1.0, u.r * 2.2);
-      const by = y - u.r * 1.4 - (u.flying ? u.r * 1.0 : 0) - 0.35;
-      ctx.fillStyle = 'rgba(15,20,35,0.8)';
-      ctx.beginPath();
-      ctx.roundRect(x - w / 2 - 0.05, by - 0.05, w + 0.1, 0.3, 0.1);
-      ctx.fill();
-      ctx.fillStyle = TEAM[u.side];
-      ctx.beginPath();
-      ctx.roundRect(x - w / 2, by, w * Math.max(0, u.hp / u.maxHp), 0.2, 0.08);
-      ctx.fill();
-    }
-    void decay;
+  }
+
+  private drawUnitBar(u: Unit, a: number) {
+    if (!(u.hp < u.maxHp || u.building)) return;
+    const ctx = this.ctx;
+    const [x, y] = this.unitPos(u, a);
+    const w = Math.max(1.0, u.r * 2.2);
+    const h = 0.2;
+    const by = y - spriteTop(u.card, u.r) - 0.34;
+    ctx.fillStyle = Stroke.color;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2 - 0.07, by - 0.07, w + 0.14, h + 0.14, 0.12);
+    ctx.fill();
+    ctx.fillStyle = TEAM_BAR[u.side];
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, by, Math.max(0.08, w * Math.max(0, u.hp / u.maxHp)), h, 0.06);
+    ctx.fill();
   }
 
   private drawProjectiles(a: number) {
     const ctx = this.ctx;
+    ctx.lineJoin = 'round';
     for (const p of this.game!.projectiles) {
       const x = p.px + (p.x - p.px) * a;
       const y = p.py + (p.y - p.py) * a;
-      const dx = p.x - p.px;
-      const dy = p.y - p.py;
-      const ang = Math.atan2(dy, dx);
+      const ang = Math.atan2(p.y - p.py, p.x - p.px);
       ctx.save();
       ctx.translate(x, y);
       if (p.style === 'arrow') {
+        /* ink shaft, fletched in the archer's colour */
         ctx.rotate(ang);
-        ctx.strokeStyle = '#f5f1e0';
-        ctx.lineWidth = 0.1;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = Stroke.color;
+        ctx.lineWidth = Stroke.base;
         ctx.beginPath();
-        ctx.moveTo(-0.6, 0);
+        ctx.moveTo(-0.62, 0);
         ctx.lineTo(0.2, 0);
         ctx.stroke();
-        ctx.fillStyle = '#dfe6f3';
+        ctx.fillStyle = Stroke.color;
         ctx.beginPath();
-        ctx.moveTo(0.4, 0);
-        ctx.lineTo(0.1, -0.12);
-        ctx.lineTo(0.1, 0.12);
+        ctx.moveTo(0.46, 0);
+        ctx.lineTo(0.12, -0.15);
+        ctx.lineTo(0.12, 0.15);
         ctx.fill();
+        ctx.strokeStyle = TEAM[p.side];
+        ctx.lineWidth = Stroke.base;
+        ctx.beginPath();
+        ctx.moveTo(-0.66, 0);
+        ctx.lineTo(-0.44, 0);
+        ctx.stroke();
+        ctx.lineCap = 'butt';
       } else if (p.style === 'fire') {
-        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 0.55);
-        g.addColorStop(0, Palette.spellCore);
-        g.addColorStop(0.5, Palette.spell);
-        g.addColorStop(1, 'rgba(224,90,40,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(0, 0, 0.55, 0, 7);
+        ctx.rotate(ang);
+        const flame = (len: number, r: number) => {
+          ctx.beginPath();
+          ctx.moveTo(-len, 0);
+          ctx.quadraticCurveTo(-r, -r * 1.1, 0, -r);
+          ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2);
+          ctx.quadraticCurveTo(-r, r * 1.1, -len, 0);
+          ctx.closePath();
+        };
+        flame(0.95, 0.32);
+        ctx.strokeStyle = Palette.spellDeep;
+        ctx.lineWidth = Stroke.base * 1.4;
+        ctx.stroke();
+        ctx.fillStyle = Palette.spellHot;
         ctx.fill();
-        if (Math.random() < 0.6) this.dot(x, y, rnd(-0.5, 0.5), rnd(-0.5, 0.5), 0.3, 0.2, Palette.spell, 0);
+        flame(0.55, 0.22);
+        ctx.fillStyle = Palette.spell;
+        ctx.fill();
+        ctx.fillStyle = Palette.spellCore;
+        ctx.beginPath();
+        ctx.arc(0.04, 0, 0.11, 0, TAU);
+        ctx.fill();
       } else if (p.style === 'bomb') {
         const lift = Math.sin(Math.min(1, Math.hypot(p.tx - x, p.ty - y) / 4) * Math.PI) * 0.8;
-        ctx.translate(0, -lift);
-        ctx.fillStyle = Palette.ink;
+        ctx.fillStyle = alpha(Palette.ink, 0.2);
         ctx.beginPath();
-        ctx.arc(0, 0, 0.3, 0, 7);
+        ctx.ellipse(0, 0.1, 0.3, 0.14, 0, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = Palette.crown;
+        ctx.translate(0, -lift);
         ctx.beginPath();
-        ctx.arc(0.12, -0.3, 0.1, 0, 7);
+        ctx.arc(0, 0, 0.29, 0, TAU);
+        ctx.strokeStyle = Stroke.color;
+        ctx.lineWidth = Stroke.base * 1.6;
+        ctx.stroke();
+        ctx.fillStyle = Palette.iron;
+        ctx.fill();
+        ctx.fillStyle = Palette.ironLite;
+        ctx.beginPath();
+        ctx.arc(-0.09, -0.09, 0.08, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = Palette.spell;
+        ctx.beginPath();
+        ctx.arc(0.14, -0.33, 0.11, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = Palette.spellCore;
+        ctx.beginPath();
+        ctx.arc(0.14, -0.33, 0.05, 0, TAU);
         ctx.fill();
       } else {
-        ctx.fillStyle = p.card === 'tower' ? Palette.crownLite : Palette.metal;
-        ctx.strokeStyle = Palette.ink;
-        ctx.lineWidth = Stroke.hair;
+        /* tower bolts are gold, cannon shot is iron; both carry the contour */
+        const tower = p.card === 'tower';
+        const r = tower ? 0.2 : 0.26;
+        if (tower) {
+          ctx.rotate(ang);
+          ctx.strokeStyle = alpha(Palette.crownDeep, 0.5);
+          ctx.lineWidth = r * 1.2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-0.7, 0);
+          ctx.lineTo(0, 0);
+          ctx.stroke();
+          ctx.lineCap = 'butt';
+        }
         ctx.beginPath();
-        ctx.arc(0, 0, p.card === 'tower' ? 0.2 : 0.28, 0, 7);
+        ctx.arc(0, 0, r, 0, TAU);
+        ctx.strokeStyle = Stroke.color;
+        ctx.lineWidth = Stroke.base * 1.6;
+        ctx.stroke();
+        ctx.fillStyle = tower ? Palette.crown : Palette.iron;
         ctx.fill();
-        if (p.card !== 'tower') ctx.stroke();
+        ctx.fillStyle = tower ? Palette.crownLite : Palette.ironLite;
+        ctx.beginPath();
+        ctx.arc(-r * 0.3, -r * 0.3, r * 0.34, 0, TAU);
+        ctx.fill();
       }
       ctx.restore();
+    }
+  }
+
+  /** Where a spell will land: a mark on the floor, so it sits under the pieces standing in it. */
+  private drawSpellMarks() {
+    const ctx = this.ctx;
+    for (const s of this.game!.spells) {
+      const k = 1 - s.t / s.t0;
+      const def = CARDS[s.card].spell!;
+      ctx.fillStyle = alpha(Palette.spellHot, 0.12 + k * 0.2);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, def.radius, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = Palette.spellDeep;
+      ctx.lineWidth = Stroke.base;
+      ctx.setLineDash([0.4, 0.3]);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, def.radius * (1.1 - k * 0.1), 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
 
@@ -642,26 +801,11 @@ export class Renderer {
     const ctx = this.ctx;
     for (const s of this.game!.spells) {
       const k = 1 - s.t / s.t0;
-      const def = CARDS[s.card].spell!;
-      ctx.strokeStyle = 'rgba(224,90,40,0.9)';
-      ctx.lineWidth = Stroke.medium;
-      ctx.setLineDash([0.4, 0.3]);
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, def.radius * (1.1 - k * 0.1), 0, 7);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = `rgba(224,90,40,${0.1 + k * 0.2})`;
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, def.radius, 0, 7);
-      ctx.fill();
       const x = s.sx + (s.x - s.sx) * k;
       const y = s.sy + (s.y - s.sy) * k - Math.sin(k * Math.PI) * 5;
       const sc = 0.5 + k * 0.4;
-      ctx.save();
-      ctx.scale(1 / this.S, 1 / this.S);
-      drawSprite(ctx, 'fireball', x * this.S, y * this.S, this.S * sc, { team: 0, t: this.time, face: 1, noShadow: true, noRing: true });
-      ctx.restore();
-      this.dot(x, y, rnd(-0.6, 0.6), rnd(-0.6, 0.6), 0.35, 0.3, Palette.spell, 0);
+      this.px((S) => drawSprite(ctx, 'fireball', x * S, y * S, S * sc, { team: 0, t: this.time, face: 1, tile: S }));
+      this.dot(x, y, rnd(-0.6, 0.6), rnd(-0.6, 0.6), 0.35, 0.26, Palette.spell, 0);
     }
   }
 
@@ -670,14 +814,14 @@ export class Renderer {
     const ctx = this.ctx;
     const c = CARDS[p.card];
     const ok = p.valid && p.affordable;
-    const tint = ok ? 'rgba(120,255,160,0.9)' : 'rgba(255,90,90,0.9)';
+    const tint = ok ? Palette.jadeDeep : Palette.spellDeep;
+    ctx.lineWidth = Stroke.base;
     if (c.kind === 'spell') {
       const r = c.spell!.radius;
-      ctx.fillStyle = ok ? 'rgba(255,140,60,0.25)' : 'rgba(255,60,60,0.2)';
+      ctx.fillStyle = alpha(ok ? Palette.spell : Palette.spellDeep, 0.26);
       ctx.strokeStyle = tint;
-      ctx.lineWidth = 0.14;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, 7);
+      ctx.arc(p.x, p.y, r, 0, TAU);
       ctx.fill();
       ctx.setLineDash([0.45, 0.3]);
       ctx.stroke();
@@ -686,78 +830,66 @@ export class Renderer {
     }
     const d = c.unit!;
     const pulse = 1 + Math.sin(this.time * 8) * 0.03;
-    ctx.fillStyle = ok ? 'rgba(120,255,160,0.28)' : 'rgba(255,90,90,0.3)';
+    ctx.fillStyle = alpha(ok ? Palette.jade : Palette.spellHot, 0.36);
     ctx.strokeStyle = tint;
-    ctx.lineWidth = 0.1;
-    ctx.fillRect(Math.floor(p.x) + 0.04, Math.floor(p.y) + 0.04, 0.92, 0.92);
+    ctx.beginPath();
+    ctx.roundRect(Math.floor(p.x) + 0.05, Math.floor(p.y) + 0.05, 0.9, 0.9, 0.14);
+    ctx.fill();
+    ctx.stroke();
     if (d.range > 1) {
+      ctx.strokeStyle = alpha(Palette.ink, 0.5);
+      ctx.lineWidth = Stroke.thin;
       ctx.setLineDash([0.3, 0.25]);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, d.range + d.radius, 0, 7);
+      ctx.arc(p.x, p.y, d.range + d.radius, 0, TAU);
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    ctx.save();
-    ctx.scale(1 / this.S, 1 / this.S);
     const n = c.count;
-    for (let i = 0; i < n; i++) {
-      let ox = 0;
-      let oy = 0;
-      if (n === 2) ox = i === 0 ? -c.spread / 2 : c.spread / 2;
-      else if (n > 2) {
-        const cols = Math.ceil(Math.sqrt(n));
-        const step = c.spread / Math.max(1, cols - 1);
-        ox = ((i % cols) - (cols - 1) / 2) * step;
-        oy = (Math.floor(i / cols) - (Math.ceil(n / cols) - 1) / 2) * step;
+    this.px((S) => {
+      for (let i = 0; i < n; i++) {
+        let ox = 0;
+        let oy = 0;
+        if (n === 2) ox = i === 0 ? -c.spread / 2 : c.spread / 2;
+        else if (n > 2) {
+          const cols = Math.ceil(Math.sqrt(n));
+          const step = c.spread / Math.max(1, cols - 1);
+          ox = ((i % cols) - (cols - 1) / 2) * step;
+          oy = (Math.floor(i / cols) - (Math.ceil(n / cols) - 1) / 2) * step;
+        }
+        drawSprite(ctx, p.card, (p.x + ox) * S, (p.y + oy) * S, drawnRadius(p.card, d.radius) * S * pulse, { team: 0, t: this.time, face: 1, tile: S, alpha: ok ? 0.85 : 0.45 });
       }
-      drawSprite(ctx, p.card, (p.x + ox) * this.S, (p.y + oy) * this.S, d.radius * this.S * 1.15 * pulse, { team: 0, t: this.time, face: 1, alpha: ok ? 0.8 : 0.45, noShadow: false });
-    }
-    ctx.restore();
+    });
   }
 
   private drawParts() {
     const ctx = this.ctx;
     for (const p of this.parts) {
       const k = p.life / p.max;
-      if (p.kind === 'dot' || p.kind === 'square') {
-        const s = p.size * (p.shrink ? k : 1);
+      if (p.kind === 'dot') {
         ctx.fillStyle = p.color;
-        if (p.kind === 'dot') {
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, s, 0, 7);
-          ctx.fill();
-        } else {
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot ?? 0);
-          ctx.fillRect(-s / 2, -s / 2, s, s * 0.6);
-          ctx.restore();
-        }
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (p.shrink ? k : 1), 0, TAU);
+        ctx.fill();
       } else if (p.kind === 'ring') {
         const r = p.size + (p.grow ?? 0) * (1 - k);
         ctx.strokeStyle = p.color;
         ctx.globalAlpha = k;
-        ctx.lineWidth = 0.18 * k + 0.04;
+        ctx.lineWidth = Stroke.bold * k + Stroke.hair;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, 7);
+        ctx.arc(p.x, p.y, r, 0, TAU);
         ctx.stroke();
         ctx.globalAlpha = 1;
       } else if (p.kind === 'text') {
         ctx.globalAlpha = Math.min(1, k * 2.2);
         const pop = 1 + Math.max(0, k - 0.8) * 3;
-        ctx.font = `800 ${p.size * pop}px ${Type.ui}`;
-        ctx.textAlign = 'center';
-        ctx.lineWidth = 0.14;
-        ctx.strokeStyle = 'rgba(20,20,40,0.9)';
-        ctx.strokeText(p.text!, p.x, p.y);
-        ctx.fillStyle = p.color;
-        ctx.fillText(p.text!, p.x, p.y);
+        this.label(p.text!, p.x, p.y, p.size * pop, p.color, 'display');
         ctx.globalAlpha = 1;
       } else if (p.kind === 'crown') {
         const e = 1 - k;
-        const sc = p.size * (e < 0.15 ? e / 0.15 * 1.4 : 1.4 - Math.min(0.4, (e - 0.15) * 2));
+        const sc = p.size * (e < 0.15 ? (e / 0.15) * 1.3 : 1.3 - Math.min(0.3, (e - 0.15) * 2));
         ctx.globalAlpha = Math.min(1, k * 2);
-        drawCrown(ctx, p.x, p.y, sc, p.color);
+        drawCrown(ctx, p.x, p.y, sc, 1, p.foil ? undefined : p.color);
         ctx.globalAlpha = 1;
       }
     }

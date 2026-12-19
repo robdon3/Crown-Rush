@@ -6,7 +6,7 @@ import { chromium, devices } from 'playwright';
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173';
 const phone = devices['iPhone 12'];
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME || undefined });
 const context = await browser.newContext({
   ...phone,
   hasTouch: true,

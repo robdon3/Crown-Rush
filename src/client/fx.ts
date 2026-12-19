@@ -14,7 +14,11 @@
  *
  * Performance: fixed-size pool (default 700 particles), swap-remove, no per-frame
  * allocation, no shadowBlur, fillStyle only changes when the colour does.
+ *
+ * The board is light, so effects are built from mid and dark values (smoke, ember,
+ * ink) with pale cores, rather than additive glows that vanish on a pale floor.
  */
+import { Palette, Stroke, Type, canvasFont } from './tokens';
 
 export interface FxOpts {
   /** Hard cap on live particles; extra spawns are dropped. */
@@ -56,7 +60,8 @@ interface Text {
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const TAU = Math.PI * 2;
 
-export const CONFETTI_COLORS = ['#ff4d6d', '#ffd23f', '#3bceac', '#4cc9f0', '#b980f0', '#ff9f1c'];
+/** Victory confetti: the player's colour, the crown metal and the accent triad. */
+export const CONFETTI_COLORS = [Palette.teamPlayerUi, Palette.crown, Palette.crownLite, Palette.elixirLite, Palette.jadeLite, Palette.spell];
 
 export class Fx {
   private pool: P[] = [];
@@ -66,7 +71,7 @@ export class Fx {
   private texts: Text[] = [];
   private entityFlash = new Map<number | string, { t: number; dur: number }>();
   private trauma = 0;
-  private overlay = { t: 0, dur: 0, color: '#fff', alpha: 0 };
+  private overlay = { t: 0, dur: 0, color: Palette.white as string, alpha: 0 };
   private shakeX = 0;
   private shakeY = 0;
   private time = 0;
@@ -85,7 +90,7 @@ export class Fx {
     for (let i = 0; i < this.maxParticles; i++) {
       this.pool.push({
         kind: Kind.Dot, x: 0, y: 0, vx: 0, vy: 0, g: 0, drag: 0, life: 0, max: 1,
-        size: 1, size1: 0, rot: 0, vr: 0, color: '#fff', a: 1, flutter: 0,
+        size: 1, size1: 0, rot: 0, vr: 0, color: Palette.white, a: 1, flutter: 0,
       });
     }
   }
@@ -97,8 +102,8 @@ export class Fx {
   // ------------------------------------------------------------------ public effects
 
   /** Impact sparks + brief white pop. Use for every melee/ranged hit. */
-  hit(x: number, y: number, color = '#ffe9a8'): void {
-    this.flashes.push({ x, y, r: 14, t: 0, dur: 0.09, color: '#ffffff' });
+  hit(x: number, y: number, color: string = Palette.spell): void {
+    this.flashes.push({ x, y, r: 11, t: 0, dur: 0.09, color: Palette.white });
     const c = this.count(6);
     for (let i = 0; i < c; i++) {
       const a = rnd(0, TAU), s = rnd(60, 190);
@@ -112,8 +117,8 @@ export class Fx {
     this.texts.push({
       x: x + rnd(-6, 6), y, vy: -rnd(46, 62), t: 0, dur: opts.crit ? 1.0 : 0.75,
       s: opts.text ?? String(Math.round(amount)),
-      color: opts.color ?? (opts.crit ? '#ffd23f' : '#ffffff'),
-      size: opts.crit ? 22 : 15,
+      color: opts.color ?? (opts.crit ? Palette.crownLite : Palette.paper),
+      size: opts.crit ? Type.size.lead : Type.size.label,
     });
   }
 
@@ -131,9 +136,9 @@ export class Fx {
   /** Dust ring + puffs where a troop lands. */
   deploy(x: number, y: number, opts: { radius?: number; color?: string } = {}): void {
     const r = opts.radius ?? 22;
-    const col = opts.color ?? 'rgba(230,220,200,1)';
+    const col = opts.color ?? Palette.smoke;
     this.rings.push({ x, y, r0: r * 0.3, r1: r * 1.5, t: 0, dur: 0.38, color: col, width: 3, squash: 0.55, fill: false });
-    this.rings.push({ x, y, r0: r * 0.1, r1: r * 0.9, t: 0, dur: 0.22, color: '#ffffff', width: 2, squash: 0.55, fill: false });
+    this.rings.push({ x, y, r0: r * 0.1, r1: r * 0.9, t: 0, dur: 0.22, color: Palette.white, width: 2, squash: 0.55, fill: false });
     const c = this.count(10);
     for (let i = 0; i < c; i++) {
       const a = rnd(0, TAU), s = rnd(20, 70);
@@ -145,11 +150,11 @@ export class Fx {
   /** Big debris + smoke + shake when a tower falls. */
   towerCollapse(x: number, y: number, opts: { size?: number; color?: string } = {}): void {
     const size = opts.size ?? 40;
-    const col = opts.color ?? '#9a8f84';
-    this.flashes.push({ x, y, r: size * 1.6, t: 0, dur: 0.2, color: '#fff3c4' });
-    this.rings.push({ x, y, r0: size * 0.3, r1: size * 2.4, t: 0, dur: 0.55, color: '#ffe3a0', width: 5, squash: 0.6, fill: false });
+    const col = opts.color ?? Palette.smoke;
+    this.flashes.push({ x, y, r: size * 1.6, t: 0, dur: 0.2, color: Palette.spellCore });
+    this.rings.push({ x, y, r0: size * 0.3, r1: size * 2.4, t: 0, dur: 0.55, color: Palette.crown, width: 5, squash: 0.6, fill: false });
     const debris = this.count(28);
-    const palette = [col, '#6f665d', '#c4b8a8', '#4a4540'];
+    const palette = [col, Palette.smoke, Palette.iron, Palette.ironLite];
     for (let i = 0; i < debris; i++) {
       const a = rnd(-Math.PI * 0.95, -Math.PI * 0.05), s = rnd(90, 300);
       this.spawn(Kind.Rect, x + rnd(-size, size) * 0.4, y + rnd(-size, size) * 0.2,
@@ -159,18 +164,18 @@ export class Fx {
     const smoke = this.count(16);
     for (let i = 0; i < smoke; i++) {
       this.spawn(Kind.Smoke, x + rnd(-size, size) * 0.6, y + rnd(-size, size) * 0.3,
-        rnd(-35, 35), rnd(-70, -15), rnd(0.8, 1.4), rnd(8, 14), rnd(20, 34), 'rgba(120,112,104,1)', 0, 0, -10, 1.2, 0.5);
+        rnd(-35, 35), rnd(-70, -15), rnd(0.8, 1.4), rnd(8, 14), rnd(20, 34), Palette.smoke, 0, 0, -10, 1.2, 0.5);
     }
     this.shake(1);
-    this.screenFlash('#fff3c4', 0.35, 0.18);
+    this.screenFlash(Palette.spellCore, 0.35, 0.18);
   }
 
   /** Expanding spell blast ring with sparks. */
-  shockwave(x: number, y: number, radius = 80, color = '#7fd6ff'): void {
-    this.flashes.push({ x, y, r: radius * 0.6, t: 0, dur: 0.14, color: '#ffffff' });
+  shockwave(x: number, y: number, radius = 80, color: string = Palette.spellHot): void {
+    this.flashes.push({ x, y, r: radius * 0.6, t: 0, dur: 0.14, color: Palette.spellCore });
     this.rings.push({ x, y, r0: radius * 0.1, r1: radius, t: 0, dur: 0.42, color, width: 6, squash: 1, fill: false });
     this.rings.push({ x, y, r0: radius * 0.05, r1: radius * 0.8, t: 0, dur: 0.3, color, width: 0, squash: 1, fill: true });
-    this.rings.push({ x, y, r0: radius * 0.1, r1: radius * 1.15, t: -0.05, dur: 0.5, color: '#ffffff', width: 2, squash: 1, fill: false });
+    this.rings.push({ x, y, r0: radius * 0.1, r1: radius * 1.15, t: -0.05, dur: 0.5, color: Palette.spellDeep, width: 2, squash: 1, fill: false });
     const c = this.count(22);
     for (let i = 0; i < c; i++) {
       const a = rnd(0, TAU), s = rnd(radius * 1.2, radius * 2.6);
@@ -204,7 +209,7 @@ export class Fx {
   }
 
   /** Full-screen colour flash (drawn by drawOverlay). */
-  screenFlash(color = '#ffffff', alpha = 0.4, dur = 0.15): void {
+  screenFlash(color: string = Palette.white, alpha = 0.4, dur = 0.15): void {
     this.overlay = { t: 0, dur, color, alpha };
   }
 
@@ -288,16 +293,12 @@ export class Fx {
       else { ctx.strokeStyle = r.color; ctx.lineWidth = Math.max(0.5, r.width * (1 - k * 0.7)); ctx.stroke(); }
     }
 
-    // flashes (additive glow circles)
-    if (this.flashes.length) {
-      ctx.globalCompositeOperation = 'lighter';
-      for (const f of this.flashes) {
-        const k = f.t / f.dur;
-        ctx.globalAlpha = 0.85 * (1 - k);
-        ctx.fillStyle = f.color;
-        ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.6 + 0.6 * k), 0, TAU); ctx.fill();
-      }
-      ctx.globalCompositeOperation = 'source-over';
+    // flashes (pale pops; drawn opaque-ish so they register on the light floor)
+    for (const f of this.flashes) {
+      const k = f.t / f.dur;
+      ctx.globalAlpha = 0.9 * (1 - k);
+      ctx.fillStyle = f.color;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.6 + 0.6 * k), 0, TAU); ctx.fill();
     }
 
     // particles
@@ -356,9 +357,9 @@ export class Fx {
         const k = t.t / t.dur;
         const pop = k < 0.15 ? 0.6 + (k / 0.15) * 0.6 : 1.2 - Math.min(0.2, (k - 0.15) * 0.4);
         ctx.globalAlpha = k > 0.6 ? 1 - (k - 0.6) / 0.4 : 1;
-        ctx.font = `800 ${Math.round(t.size * pop)}px system-ui, -apple-system, sans-serif`;
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(20,16,30,0.9)';
+        ctx.font = canvasFont('ui', Math.round(t.size * pop), Type.weight.numeral);
+        ctx.lineWidth = Stroke.uiHeavy;
+        ctx.strokeStyle = Stroke.color;
         ctx.strokeText(t.s, t.x, t.y);
         ctx.fillStyle = t.color;
         ctx.fillText(t.s, t.x, t.y);

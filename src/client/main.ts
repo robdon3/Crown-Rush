@@ -25,8 +25,10 @@ import { Game, GameEvent } from '../sim/game';
 import { Rng } from '../sim/rng';
 import { cardIcon } from './art';
 import { haptics } from './haptics';
+import { CROWN } from './icons';
 import { Preview, Renderer } from './render';
 import { sfx } from './sfx';
+import { Palette, Size } from './tokens';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -175,7 +177,7 @@ function refreshSkillUi() {
         : skillBackend === 'pglite'
           ? 'Saved on server (dev DB)'
           : 'Saved on this device';
-    hint.textContent = `${backend} · foe adapts (max ±${Math.round(MAX_STRENGTH_STEP * 100)}% per match)`;
+    hint.textContent = `${backend}. The enemy adapts by up to ${Math.round(MAX_STRENGTH_STEP * 100)}% a match to keep games close.`;
   }
 }
 
@@ -218,17 +220,47 @@ function preventBrowserZoom() {
   }
 }
 
+/** Which layout the stylesheet is in: one stacked column, or scoreboard / arena / hand side by side. */
+let layout: 'stack' | 'rail' = 'stack';
+
+/**
+ * Fit the arena to whatever the chrome leaves free. The stylesheet owns the
+ * layout (and says which one is active through `--layout`); this only measures
+ * the scoreboard and tray and gives the board the largest 18:32 box that fits.
+ */
 function resize() {
+  const app = $('app');
+  const top = $('top');
+  const bottom = $('bottom');
+  const root = document.documentElement;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const topH = 48;
-  const bottomH = 168;
-  const availH = vh - topH - bottomH;
-  let aw = Math.min(vw, (availH * ARENA_W) / ARENA_H);
-  aw = Math.max(aw, Math.min(vw, 300));
-  const cw = Math.max(aw, Math.min(vw, 360));
-  document.documentElement.style.setProperty('--cw', Math.floor(cw) + 'px');
-  renderer.resize(Math.floor(aw));
+  const cs = getComputedStyle(app);
+  const next = cs.getPropertyValue('--layout').trim() === 'rail' ? 'rail' : 'stack';
+  let aw: number;
+  if (next === 'rail') {
+    root.style.removeProperty('--cw');
+    const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+    const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    const gap = parseFloat(cs.columnGap) || 0;
+    const availW = vw - padX - gap * 2 - top.offsetWidth - bottom.offsetWidth;
+    aw = Math.min(availW, ((vh - padY) * ARENA_W) / ARENA_H);
+  } else {
+    const availH = vh - top.offsetHeight - bottom.offsetHeight;
+    aw = Math.min(vw, Size.column, (availH * ARENA_W) / ARENA_H);
+    const cw = Math.max(aw, Math.min(vw, 360));
+    root.style.setProperty('--cw', Math.floor(cw) + 'px');
+  }
+  renderer.resize(Math.max(120, Math.floor(aw)));
+  if (next !== layout) {
+    layout = next;
+    if (game) {
+      /* card portraits are drawn per layout; redraw the hand at the new size */
+      slotCards = [null, null, null, null];
+      lastNext = null;
+      syncHand(true);
+    }
+  }
 }
 
 function fmt(s: number) {
@@ -243,41 +275,59 @@ function say(text: string, ms = 1400) {
   hintTimer = ms / 1000;
 }
 
-function banner(text: string, color = '#fff') {
+/** A match callout on the arena ribbon. A second line (after a newline) is set as a plain subline. */
+function banner(text: string, color: string = Palette.paper) {
   const b = $('banner');
-  b.textContent = text;
-  b.style.color = color;
-  b.style.fontSize = '';
-  b.style.letterSpacing = '';
+  const [head, sub] = text.split('\n');
+  const main = document.createElement('span');
+  main.className = 'bannerMain';
+  main.textContent = head;
+  main.style.color = color;
+  b.replaceChildren(main);
+  if (sub) {
+    const line = document.createElement('span');
+    line.className = 'bannerSub';
+    line.textContent = sub;
+    b.appendChild(line);
+  }
   b.classList.remove('show');
   void b.offsetWidth;
-  /* Fit wide callouts inside the arena frame (mobile-safe). */
-  const maxW = Math.max(120, b.clientWidth - 4);
-  let size = parseFloat(getComputedStyle(b).fontSize) || 24;
-  b.style.whiteSpace = 'pre-line';
-  const fits = () => b.scrollWidth <= maxW + 1;
-  while (size > 13 && !fits()) {
+  /* Step a long callout down until it fits the ribbon (narrow phones). */
+  const bs = getComputedStyle(b);
+  const maxW = b.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight);
+  let size = parseFloat(getComputedStyle(main).fontSize) || 24;
+  while (size > 14 && main.getBoundingClientRect().width > maxW) {
     size -= 1;
-    b.style.fontSize = size + 'px';
-    b.style.letterSpacing = Math.max(0.01, 0.03 - (24 - size) * 0.002) + 'em';
+    main.style.fontSize = size + 'px';
   }
   b.classList.add('show');
 }
 
-function buildCardEl(card: CardId, mini = false): HTMLElement {
+type CardVariant = 'hand' | 'mini' | 'grid' | 'detail';
+
+/** The card component: cost gem, portrait window, name plate. Variants differ only in portrait size and plate. */
+function buildCardEl(card: CardId, variant: CardVariant = 'grid'): HTMLElement {
   const def = CARDS[card];
   const el = document.createElement('div');
-  el.className = 'card' + (mini ? ' mini' : '');
+  el.className = 'card' + (variant === 'mini' ? ' mini plain' : variant === 'detail' ? ' plain' : '');
+  el.dataset.kind = def.kind;
+  const art = document.createElement('div');
+  art.className = 'art';
+  const size =
+    variant === 'mini' ? Size.artMini : variant === 'detail' ? Size.artDetail : variant === 'hand' && layout === 'rail' ? Size.artRail : Size.artHand;
+  art.appendChild(cardIcon(card, size));
+  el.appendChild(art);
   const cost = document.createElement('div');
   cost.className = 'cost';
   cost.textContent = String(def.cost);
   el.appendChild(cost);
-  el.appendChild(cardIcon(card, mini ? 36 : 54));
-  if (!mini) {
+  if (variant === 'hand' || variant === 'grid') {
     const nm = document.createElement('div');
     nm.className = 'nm';
     nm.textContent = def.name;
     el.appendChild(nm);
+  }
+  if (variant === 'hand') {
     const m = document.createElement('div');
     m.className = 'meter';
     el.appendChild(m);
@@ -310,8 +360,9 @@ function syncHand(initial = false) {
     const c = p.hand[i];
     if (slotCards[i] !== c) {
       slotCards[i] = c;
-      const fresh = buildCardEl(c);
+      const fresh = buildCardEl(c, 'hand');
       const el = cardEls[i];
+      el.dataset.kind = fresh.dataset.kind;
       el.replaceChildren(...Array.from(fresh.childNodes));
       if (!initial) {
         el.classList.remove('deal');
@@ -323,7 +374,8 @@ function syncHand(initial = false) {
   if (lastNext !== p.next) {
     lastNext = p.next;
     const n = $('nextCard');
-    const fresh = buildCardEl(p.next, true);
+    const fresh = buildCardEl(p.next, 'mini');
+    n.dataset.kind = fresh.dataset.kind;
     n.replaceChildren(...Array.from(fresh.childNodes));
   }
 }
@@ -542,7 +594,7 @@ function onGameEvent(e: GameEvent) {
       el.classList.remove('pop');
       void el.offsetWidth;
       el.classList.add('pop');
-      banner(e.tower.king ? (mine ? 'KING DOWN!' : 'KING DESTROYED!') : mine ? 'TOWER LOST!' : 'TOWER DESTROYED!', mine ? '#ff6a76' : '#ffd34d');
+      banner(e.tower.king ? (mine ? 'KING DOWN!' : 'KING DESTROYED!') : mine ? 'TOWER LOST!' : 'TOWER DESTROYED!', mine ? Palette.teamEnemyLite : Palette.crownLite);
       break;
     }
     case 'kingWake':
@@ -550,11 +602,11 @@ function onGameEvent(e: GameEvent) {
       break;
     case 'phase':
       if (e.phase === 'double') {
-        banner('DOUBLE ELIXIR!', '#ffb02e');
+        banner('DOUBLE ELIXIR!', Palette.elixirLite);
         sfx.play('elixirReady');
         haptics.play('select');
       } else {
-        banner('OVERTIME!\nNext tower wins', '#ff6a76');
+        banner('OVERTIME!\nNext tower wins', Palette.teamEnemyLite);
         sfx.play('crown');
       }
       break;
@@ -602,15 +654,15 @@ function startMatch(seed?: number) {
   $('meCrowns').textContent = '0';
   $('foeCrowns').textContent = '0';
   resize();
-  banner('FIGHT!', '#fff');
-  say('Tap a card, then tap the arena — or drag', 2600);
+  banner('FIGHT!', Palette.paper);
+  say('Tap a card, then tap the arena, or drag it', 2600);
   (window as any).__royale = { game, ai, renderer, skill, matchStrength, myDeck, banner, say };
 }
 
 function refreshDeckPreview() {
   const prev = $('deckPreview');
   prev.innerHTML = '';
-  for (const c of myDeck) prev.appendChild(buildCardEl(c));
+  for (const c of myDeck) prev.appendChild(buildCardEl(c, 'grid'));
 }
 
 function showMenu() {
@@ -624,20 +676,58 @@ function showMenu() {
   $('menu').classList.add('show');
 }
 
+const KIND_LABEL = { troop: 'Troop', building: 'Building', spell: 'Spell' } as const;
+
+/** The Card Dex detail panel: the selected card's portrait, cost, kind, traits and what it does. */
+function renderDexDetail() {
+  const box = $('dexDetail');
+  box.replaceChildren();
+  if (!dexPick) {
+    const p = document.createElement('p');
+    p.className = 'dexEmpty';
+    p.textContent = 'Tap any card to see what it does.';
+    box.appendChild(p);
+    return;
+  }
+  const def = CARDS[dexPick];
+  box.appendChild(buildCardEl(dexPick, 'detail'));
+  const info = document.createElement('div');
+  info.className = 'dexInfo';
+  const name = document.createElement('div');
+  name.className = 'dexName';
+  name.textContent = def.name;
+  const meta = document.createElement('div');
+  meta.className = 'dexMeta';
+  const chip = (text: string, cls = '') => {
+    const c = document.createElement('span');
+    c.className = 'chip' + (cls ? ' ' + cls : '');
+    c.textContent = text;
+    meta.appendChild(c);
+  };
+  chip(`${def.cost} elixir`, 'price');
+  chip(def.count > 1 ? `${KIND_LABEL[def.kind]} ×${def.count}` : KIND_LABEL[def.kind], 'kind');
+  for (const t of def.tags) if (t !== def.kind) chip(t.charAt(0).toUpperCase() + t.slice(1));
+  const blurb = document.createElement('p');
+  blurb.className = 'dexBlurb';
+  blurb.textContent = def.blurb;
+  info.append(name, meta, blurb);
+  box.appendChild(info);
+}
+
 function renderDex() {
   const deckEl = $('dexDeck');
   const colEl = $('dexCollection');
   deckEl.innerHTML = '';
   colEl.innerHTML = '';
   for (const c of myDeck) {
-    const el = buildCardEl(c);
+    const el = buildCardEl(c, 'grid');
     el.classList.add('dexCard');
     if (dexPick === c) el.classList.add('dexSel');
     el.addEventListener('click', () => onDexDeckTap(c));
     deckEl.appendChild(el);
   }
   for (const c of ALL_CARDS) {
-    const el = buildCardEl(c);
+    const el = buildCardEl(c, 'grid');
     el.classList.add('dexCard');
     const inDeck = myDeck.includes(c);
     if (inDeck) el.classList.add('inDeck');
@@ -645,9 +735,12 @@ function renderDex() {
     el.addEventListener('click', () => onDexCollectionTap(c));
     colEl.appendChild(el);
   }
-  $('dexHint').textContent = dexPick
-    ? `Selected ${CARDS[dexPick].name}. Tap a deck card to swap, or another collection card.`
-    : 'Tap a collection card to add, or a deck card to remove/swap.';
+  renderDexDetail();
+  $('dexHint').textContent = !dexPick
+    ? 'Pick one card from your deck and one from the collection to swap them.'
+    : myDeck.includes(dexPick)
+      ? `${CARDS[dexPick].name} is in your deck. Tap a collection card to swap it in.`
+      : `${CARDS[dexPick].name} is not in your deck. Tap a deck card to replace it.`;
 }
 
 function onDexDeckTap(card: CardId) {
@@ -709,14 +802,18 @@ function showResult() {
   t.className = w === 0 ? 'win' : w === null ? 'draw' : 'lose';
   t.style.fontSize = '';
   t.style.letterSpacing = '';
-  const slots = (n: number, cls: string) => `<div class="rc ${cls}"><span>${cls === 'me' ? 'YOU' : 'ENEMY'}</span><div class="slots">${[0, 1, 2]
-    .map((i) => `<svg viewBox="-1.3 -1.1 2.6 2" class="${i < n ? 'on' : ''}" style="animation-delay:${0.3 + i * 0.25}s"><path d="M-1 .7L-1.1-.6-.5-.1 0-.9.5-.1 1.1-.6 1 .7z"/></svg>`)
+  const slots = (n: number, cls: 'me' | 'foe') => `<div class="rc ${cls}"><span>${cls === 'me' ? 'You' : 'Enemy'}</span><div class="slots">${[0, 1, 2]
+    .map((i) => `<svg viewBox="${CROWN.viewBox}" class="${i < n ? 'on' : ''}" style="animation-delay:${0.3 + i * 0.25}s"><path d="${CROWN.body}${CROWN.balls}"/></svg>`)
     .join('')}</div></div>`;
+  const stat = (value: string, label: string) => `<div class="stat"><b>${value}</b><span>${label}</span></div>`;
   $('resCrowns').innerHTML = slots(g.players[0].crowns, 'me') + slots(g.players[1].crowns, 'foe');
   const m = Math.floor(g.t / 60);
   const s = Math.floor(g.t % 60);
   const tiebreak = g.t >= MATCH_TIME + OVERTIME - 0.1 && g.players[0].crowns === g.players[1].crowns;
-  $('resStats').innerHTML = `<div><b>${g.players[0].crowns}-${g.players[1].crowns}</b>Crowns</div><div><b>${m}:${String(s).padStart(2, '0')}</b>${tiebreak ? 'Tiebreak: tower HP' : 'Match time'}</div><div><b>${Math.round(g.players[0].spent)}</b>Elixir spent</div>`;
+  $('resStats').innerHTML =
+    stat(`${g.players[0].crowns}–${g.players[1].crowns}`, 'Crowns') +
+    stat(`${m}:${String(s).padStart(2, '0')}`, tiebreak ? 'Tiebreak on tower health' : 'Match time') +
+    stat(String(Math.round(g.players[0].spent)), 'Elixir spent');
 
   const towerHp = (side: 0 | 1) => g.towersOf(side).reduce((n, tw) => n + Math.max(0, tw.hp), 0);
   const signals = signalsFromMatch({
@@ -753,7 +850,11 @@ function showResult() {
   if (rs && ratingPending) {
     const dR = ratingPending.after - ratingPending.before;
     const dS = ratingPending.strengthAfter - ratingPending.strengthBefore;
-    rs.innerHTML = `<div><b>${Math.round(ratingPending.before)} → ${Math.round(ratingPending.after)}</b>Skill (${dR >= 0 ? '+' : ''}${dR.toFixed(0)})</div><div><b>${(ratingPending.strengthBefore * 100).toFixed(0)}% → ${(ratingPending.strengthAfter * 100).toFixed(0)}%</b>Foe strength (${dS >= 0 ? '+' : ''}${(dS * 100).toFixed(1)} pts)</div>`;
+    /* new value first, change beside it */
+    const change = (v: number, digits: number, cls = '') => `<em class="${cls}">${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(digits)}</em>`;
+    rs.innerHTML =
+      stat(`${Math.round(ratingPending.after)}${change(dR, 0, dR > 0 ? 'up' : dR < 0 ? 'down' : '')}`, 'Skill rating') +
+      stat(`${(ratingPending.strengthAfter * 100).toFixed(0)}%${change(dS * 100, 1)}`, 'Enemy strength');
   }
   refreshSkillUi();
   $('result').classList.add('show');
@@ -812,8 +913,13 @@ function updateHud() {
     $('time').textContent = txt;
     if (tl <= 10 && tl > 0 && g.phase !== 'ended') sfx.play('cardSelect', { volume: 0.35 });
   }
-  $('clock').classList.toggle('urgent', tl <= 10 && g.phase === 'regular');
-  $('phaseLabel').innerHTML = g.phase === 'overtime' ? 'Overtime' : g.doubleElixir ? 'Double elixir' : '&nbsp;';
+  const clock = $('clock');
+  const phase = g.phase === 'overtime' ? 'Overtime' : g.doubleElixir ? 'Double elixir' : '';
+  const pl = $('phaseLabel');
+  if (pl.textContent !== phase) pl.textContent = phase;
+  clock.classList.toggle('urgent', tl <= 10 && g.phase === 'regular');
+  clock.classList.toggle('phase', phase !== '');
+  clock.classList.toggle('overtime', g.phase === 'overtime');
   if ($('meCrowns').textContent !== String(p.crowns)) $('meCrowns').textContent = String(p.crowns);
   const fc = g.players[1].crowns;
   if ($('foeCrowns').textContent !== String(fc)) $('foeCrowns').textContent = String(fc);
@@ -901,7 +1007,11 @@ function wireMenu() {
     togglePause();
   });
   const mute = $('btnMute');
-  const mi = () => (mute.textContent = sfx.isMuted ? 'MUT' : 'AUD');
+  const mi = () => {
+    mute.classList.toggle('muted', sfx.isMuted);
+    mute.setAttribute('aria-pressed', String(!sfx.isMuted));
+    mute.setAttribute('aria-label', sfx.isMuted ? 'Sound off' : 'Sound on');
+  };
   mi();
   mute.addEventListener('click', () => {
     sfx.unlock();
@@ -935,6 +1045,8 @@ export async function boot() {
   });
   wireMenu();
   resize();
+  /* type metrics settle once the webfonts land; refit then */
+  void document.fonts?.ready.then(resize);
   requestAnimationFrame(frame);
   if (params.get('autostart')) startMatch(Number(params.get('seed') ?? 0) || undefined);
   (window as any).__royaleBoot = { skill, skillBackend };

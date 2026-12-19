@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "sim": "tsx scripts/simulate.ts",
     "sim:dda": "tsx scripts/sim-dda.ts",
-    "verify": "tsx scripts/verify-fixes.ts && tsx scripts/verify-royale-round.ts",
+    "verify": "tsx scripts/verify-fixes.ts && tsx scripts/verify-royale-round.ts && tsx scripts/verify-style.ts",
+    "verify:style": "tsx scripts/verify-style.ts",
     "verify:db": "env -u DATABASE_URL tsx scripts/verify-db.ts"
   },
   "devDependencies": {

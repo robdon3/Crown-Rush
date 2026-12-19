@@ -1,26 +1,30 @@
 import type { Metadata, Viewport } from 'next';
-import { Manrope, Syne } from 'next/font/google';
+import { Archivo, Grenze } from 'next/font/google';
+import { CROWN } from '../src/client/icons';
+import { Palette, cssVars } from '../src/client/tokens';
 import '../src/client/style.css';
 
-const syne = Syne({
+/* Display voice: a roman/blackletter hybrid for titles, banners and primary actions. */
+const grenze = Grenze({
   subsets: ['latin'],
-  weight: ['700', '800'],
-  variable: '--font-syne',
+  weight: ['800', '900'],
+  variable: '--font-grenze',
   display: 'swap',
 });
 
-const manrope = Manrope({
+/* Reading voice: a high x-height grotesque with a width axis and fixed-width numerals. */
+const archivo = Archivo({
   subsets: ['latin'],
-  weight: ['600', '700', '800'],
-  variable: '--font-manrope',
+  axes: ['wdth'],
+  variable: '--font-archivo',
   display: 'swap',
 });
+
+const favicon = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='${CROWN.viewBox}'><path d='${CROWN.body}${CROWN.balls}' fill='${Palette.crown}' stroke='${Palette.ink}' stroke-width='.18' stroke-linejoin='round'/></svg>`;
 
 export const metadata: Metadata = {
   title: 'Crown Rush',
-  icons: {
-    icon: `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1 8L.5 2.5 3 5 5 1.5 7 5 9.5 2.5 9 8z' fill='%23d4a84b' stroke='%231b2030' stroke-width='.4'/%3E%3C/svg%3E`,
-  },
+  icons: { icon: `data:image/svg+xml,${encodeURIComponent(favicon)}` },
 };
 
 export const viewport: Viewport = {
@@ -30,22 +34,17 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: 'cover',
-  themeColor: '#141820',
+  themeColor: Palette.surfaceRaised,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${syne.variable} ${manrope.variable}`}>
-      <body
-        style={
-          {
-            ['--font-display' as string]: `var(--font-syne), 'Trebuchet MS', sans-serif`,
-            ['--font-ui' as string]: `var(--font-manrope), 'Segoe UI', system-ui, sans-serif`,
-          } as React.CSSProperties
-        }
-      >
-        {children}
-      </body>
+    <html lang="en" className={`${grenze.variable} ${archivo.variable}`}>
+      <head>
+        {/* The style guide (src/client/tokens.ts) as custom properties — the stylesheet reads nothing else. */}
+        <style id="tokens" dangerouslySetInnerHTML={{ __html: `:root{${cssVars()}}` }} />
+      </head>
+      <body>{children}</body>
     </html>
   );
 }

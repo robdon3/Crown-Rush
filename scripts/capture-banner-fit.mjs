@@ -6,9 +6,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 
 const BASE = process.env.DEMO_URL || 'http://127.0.0.1:3000';
-const OUT =
-  process.env.DEMO_OUT ||
-  '/cursor/stores/bc-01a277b3-5298-7731-b385-64df1a51692b/media/royale-banner-fit';
+const OUT = process.env.DEMO_OUT || '.shots/banner-fit';
 mkdirSync(OUT, { recursive: true });
 
 const VIEWS = [
@@ -17,11 +15,12 @@ const VIEWS = [
   { name: 'desktop', width: 1280, height: 800, mobile: false },
 ];
 
+/* Colours are named by style-guide token and resolved in the page, the way the game sets them. */
 const BANNERS = [
-  { id: 'tower-destroyed', text: 'TOWER DESTROYED!', color: '#ffd34d' },
-  { id: 'king-destroyed', text: 'KING DESTROYED!', color: '#ffd34d' },
-  { id: 'overtime', text: 'OVERTIME!\nNext tower wins', color: '#ff6a76' },
-  { id: 'double-elixir', text: 'DOUBLE ELIXIR!', color: '#ffb02e' },
+  { id: 'tower-destroyed', text: 'TOWER DESTROYED!', token: '--c-crown-lite' },
+  { id: 'king-destroyed', text: 'KING DESTROYED!', token: '--c-crown-lite' },
+  { id: 'overtime', text: 'OVERTIME!\nNext tower wins', token: '--c-team-enemy-lite' },
+  { id: 'double-elixir', text: 'DOUBLE ELIXIR!', token: '--c-elixir-lite' },
 ];
 
 async function check(page, label) {
@@ -56,7 +55,7 @@ async function check(page, label) {
 const results = [];
 
 for (const vp of VIEWS) {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME || undefined });
   const context = await browser.newContext({
     viewport: { width: vp.width, height: vp.height },
     deviceScaleFactor: vp.mobile ? 2 : 1.25,
@@ -74,8 +73,8 @@ for (const vp of VIEWS) {
   await page.waitForTimeout(500);
 
   for (const b of BANNERS) {
-    await page.evaluate(({ text, color }) => {
-      window.__royale.banner(text, color);
+    await page.evaluate(({ text, token }) => {
+      window.__royale.banner(text, getComputedStyle(document.documentElement).getPropertyValue(token).trim());
     }, b);
     await page.waitForTimeout(400);
     const r = await check(page, `${vp.name}/${b.id}`);

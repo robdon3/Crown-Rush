@@ -1,917 +1,1514 @@
-/* Crown Rush — visual system (mirrors src/client/tokens.ts) */
+/*
+ * Crown Rush stylesheet.
+ *
+ * Every colour, size, radius, stroke and type value here is a custom property
+ * generated from src/client/tokens.ts (injected by app/layout.tsx). Nothing in
+ * this file names a colour or a typeface directly; `npm run verify:style`
+ * enforces that.
+ *
+ * Layouts: "stack" (phones, narrow windows) — scoreboard, arena, card tray in a
+ * single column; "rail" (landscape desktop) — scoreboard, arena, hand side by
+ * side on a three-column grid with the clock on the river line.
+ */
+
+/* ------------------------------------------------------------ derived tones */
+
 :root {
-  --ink: #1b2030;
-  --ink-soft: #2a3144;
-  --paper: #eef1ea;
-  --surface: #141820;
-  --surface-raised: #1c2230;
-  --surface-card: #252c3c;
-  --surface-card-hi: #323a4e;
-  --hairline: rgba(255, 255, 255, 0.14);
-  --team-player: #2f6f8f;
-  --team-player-dark: #1e4a62;
-  --team-enemy: #c45c4a;
-  --team-enemy-dark: #8a3a30;
-  --crown: #d4a84b;
-  --crown-deep: #8a6820;
-  --elixir: #8b5cf0;
-  --elixir-deep: #5b35b0;
-  --elixir-lite: #c4a6ff;
-  --spell: #e8952e;
-  --victory: #d4a84b;
-  --defeat: #e06a76;
-  --phase: #d4a84b;
-  --mute: #8b93a8;
-  --font-display: 'Syne', 'Trebuchet MS', sans-serif;
-  --font-ui: 'Manrope', 'Segoe UI', system-ui, sans-serif;
-  --space-xs: 4px;
-  --space-sm: 8px;
-  --space-md: 12px;
-  --space-lg: 16px;
-  --space-xl: 24px;
-  --stroke-ui: 2px;
-  --stroke-ui-heavy: 3px;
-  --radius-card: 12px;
-  --hud-h: 48px;
-  --card-h: 92px;
-  --grid: 4px;
+  /* metallic foil: light catches the top-left edge and falls off to deep gold */
+  --foil: linear-gradient(135deg, var(--c-crown-lite) 0%, var(--c-crown) 46%, var(--c-crown-deep) 100%);
+  --veil: color-mix(in srgb, var(--c-ink) 88%, transparent);
+  --shade: color-mix(in srgb, var(--c-ink) 50%, transparent);
+  --glint: color-mix(in srgb, var(--c-white) 50%, transparent);
+  --rule: color-mix(in srgb, var(--c-paper) 14%, transparent);
+  --hex: polygon(50% 0, 100% 24%, 100% 76%, 50% 100%, 0 76%, 0 24%);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --half: calc(var(--s-1) / 2);
 }
 
-* {
+/* -------------------------------------------------------------------- base */
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
-  -webkit-tap-highlight-color: transparent;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
 }
+
+html {
+  touch-action: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 html,
 body {
-  margin: 0;
   height: 100%;
-  background: var(--surface);
+  margin: 0;
   overflow: hidden;
   overscroll-behavior: none;
+  background: var(--c-ink);
+}
+
+body {
   font-family: var(--font-ui);
-  color: #fff;
-  touch-action: none;
-  font-feature-settings: 'tnum' 1;
+  font-size: var(--t-body);
+  font-weight: var(--w-body);
+  line-height: var(--l-body);
+  letter-spacing: var(--k-body);
+  color: var(--c-paper);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
 }
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  touch-action: manipulation;
+}
+
+:focus-visible {
+  outline: var(--stroke) solid var(--c-paper);
+  outline-offset: var(--stroke);
+}
+
+/* ------------------------------------------------------------- app (stack) */
+
 #app {
-  position: fixed;
-  inset: 0;
-  margin: 0 auto;
-  width: var(--cw, 100vw);
-  max-width: 480px;
-  display: flex;
-  flex-direction: column;
-  background: linear-gradient(180deg, var(--surface-raised) 0%, var(--surface) 100%);
-  padding-top: env(safe-area-inset-top);
-  padding-bottom: env(safe-area-inset-bottom);
-  overflow-x: hidden;
-  container-type: inline-size;
-  container-name: app;
-}
-#top {
-  height: var(--hud-h);
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--space-md);
+  --layout: stack;
   position: relative;
+  display: grid;
+  grid-template-rows: var(--z-hud) minmax(0, 1fr) auto;
+  width: var(--cw, 100%);
+  max-width: min(100%, var(--z-column));
+  height: 100vh;
+  height: 100dvh;
+  margin: 0 auto;
+  background: var(--c-surface);
 }
-.side {
-  display: flex;
+
+/* -------------------------------------------------------------- scoreboard */
+
+#top {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: var(--z-icon-btn) 1fr auto 1fr var(--z-icon-btn);
   align-items: center;
-  gap: var(--space-xs);
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  min-width: 64px;
-  font-variant-numeric: tabular-nums;
+  column-gap: var(--s-2);
+  padding: 0 var(--s-2);
+  background: var(--c-surface-raised);
+  border-bottom: var(--stroke) solid var(--c-ink);
 }
-.side.me {
-  justify-content: flex-end;
+
+#topBtns {
+  display: contents;
+}
+#btnPause {
+  grid-area: 1 / 1;
+}
+#btnMute {
+  grid-area: 1 / 5;
+}
+
+/* Score shields follow the rule of tincture used on the board:
+   the enemy is a mid field with a dark charge, you are a dark field with a light one. */
+.side {
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  height: var(--z-chip);
+  padding: 0 var(--s-2);
+  border-radius: var(--r-sm);
+  font-size: var(--t-lead);
+  font-weight: var(--w-numeral);
+  line-height: var(--l-numeral);
 }
 .side b {
-  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
-  font-family: var(--font-ui);
+  display: inline-block;
+  min-width: 1ch;
+  font-weight: inherit;
+  text-align: center;
+}
+.side.foe {
+  grid-column: 2;
+  justify-self: end;
+  background: var(--c-team-enemy);
+  color: var(--c-ink);
+}
+.side.me {
+  grid-column: 4;
+  justify-self: start;
+  background: var(--c-team-player);
+  color: var(--c-paper);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--c-team-player-lite);
+}
+.side .who {
+  display: none;
 }
 .crownico {
-  width: 28px;
-  height: 22px;
-  stroke: var(--ink);
-  stroke-width: 0.14;
-  stroke-linejoin: round;
-}
-.foe .crownico path {
-  fill: var(--team-enemy);
-}
-.me .crownico path {
-  fill: var(--team-player);
-}
-.crownico.got path {
-  animation: crownpop 0.6s ease-out;
+  width: var(--s-5);
+  height: var(--s-4);
+  fill: currentColor;
 }
 .side b.pop {
-  animation: crownpop 0.6s ease-out;
+  animation: pop 0.5s var(--ease);
 }
+
 #clock {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1.05;
+  grid-area: 1 / 3;
+  display: grid;
+  justify-items: center;
+  min-width: var(--s-16);
+  line-height: var(--l-numeral);
 }
 #time {
-  font-family: var(--font-ui);
-  font-size: 26px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+  font-size: var(--t-numeral);
+  font-weight: var(--w-numeral);
+  letter-spacing: var(--k-numeral);
 }
 #phaseLabel {
-  font-family: var(--font-display);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: var(--phase);
-  text-transform: uppercase;
-  height: 12px;
+  margin-top: var(--half);
+  font-size: var(--t-micro);
+  font-weight: var(--w-label);
+  letter-spacing: var(--k-label);
+  line-height: var(--l-label);
+  color: var(--c-elixir-lite);
+  white-space: nowrap;
+}
+#phaseLabel:empty {
+  display: none;
+}
+#clock.phase #time {
+  font-size: var(--t-h3);
+}
+#clock.overtime #phaseLabel {
+  color: var(--c-team-enemy-ui);
 }
 #clock.urgent #time {
-  color: var(--defeat);
-  animation: pulse 1s infinite;
+  color: var(--c-team-enemy-ui);
+  animation: tick 1s steps(2, jump-none) infinite;
 }
-#topBtns {
-  position: absolute;
-  right: var(--space-sm);
-  top: 50px;
-  display: flex;
-  gap: 6px;
-  z-index: 5;
-}
+
 .icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  border: var(--stroke-ui) solid var(--hairline);
-  background: rgba(20, 24, 32, 0.72);
-  color: #fff;
-  font-family: var(--font-ui);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  display: grid;
+  place-items: center;
+  width: var(--z-icon-btn);
+  height: var(--z-icon-btn);
   padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-paper-dim);
   cursor: pointer;
-  backdrop-filter: blur(4px);
 }
+.icon svg {
+  width: var(--s-6);
+  height: var(--s-6);
+}
+.icon .fill {
+  fill: currentColor;
+}
+.icon .line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--stroke);
+  stroke-linecap: round;
+}
+.icon .off,
+.icon.muted .on {
+  display: none;
+}
+.icon.muted .off {
+  display: inline;
+}
+.icon:active {
+  background: var(--c-surface-card);
+  color: var(--c-paper);
+}
+
+/* ------------------------------------------------------------------- arena */
+
 #arenaWrap {
   position: relative;
-  flex: 1 1 auto;
+  display: grid;
+  place-items: center;
   min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 var(--space-sm);
   overflow: hidden;
-  container-type: inline-size;
-  container-name: arena;
+  background: var(--c-surface);
 }
+
 #arena {
   display: block;
-  border-radius: 10px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  border-radius: var(--r-sm);
   touch-action: none;
-  max-width: 100%;
 }
+
+/* Match callouts ride an ink ribbon with foil edges, so they read on the pale board. */
 #banner {
   position: absolute;
-  left: max(10px, 3cqi);
-  right: max(10px, 3cqi);
-  top: 38%;
-  width: auto;
-  box-sizing: border-box;
-  transform: translateY(-50%) scale(0.6);
-  transform-origin: center center;
-  font-family: var(--font-display);
-  font-size: clamp(15px, 7.2cqi, 28px);
-  font-weight: 800;
-  letter-spacing: clamp(0.01em, 0.35cqi, 0.045em);
-  line-height: 1.05;
-  white-space: pre-line;
-  overflow-wrap: normal;
-  word-break: normal;
-  color: #fff;
-  text-shadow:
-    0 3px 0 var(--ink),
-    0 0 18px rgba(212, 168, 75, 0.55);
-  opacity: 0;
-  pointer-events: none;
+  top: 37%;
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: var(--half);
+  padding: var(--s-3) var(--s-4);
+  overflow: hidden;
+  background: var(--veil);
+  border-block: var(--stroke-hair) solid var(--c-crown);
+  color: var(--c-paper);
   text-align: center;
-  padding: 0 2px;
+  pointer-events: none;
+  opacity: 0;
 }
 #banner.show {
-  animation: banner 2.1s ease-out forwards;
+  animation: banner 1.9s var(--ease) both;
 }
+.bannerMain {
+  font-family: var(--font-display);
+  font-size: var(--t-banner);
+  font-weight: var(--w-display-heavy);
+  letter-spacing: var(--k-banner);
+  line-height: var(--l-banner);
+  white-space: pre;
+}
+.bannerSub {
+  font-size: var(--t-small);
+  font-weight: var(--w-label);
+  letter-spacing: var(--k-label);
+  line-height: var(--l-label);
+  color: var(--c-paper);
+}
+
 #hint {
   position: absolute;
-  bottom: var(--space-sm);
-  left: max(10px, 3cqi);
-  right: max(10px, 3cqi);
-  width: auto;
-  box-sizing: border-box;
-  transform: none;
-  background: rgba(20, 24, 32, 0.78);
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-  padding: 6px 12px;
-  font-size: clamp(11px, 3.4cqi, 13px);
-  font-weight: 700;
-  line-height: 1.25;
-  opacity: 0;
-  transition: opacity 0.3s;
-  pointer-events: none;
-  white-space: normal;
+  left: 50%;
+  bottom: var(--s-1);
+  max-width: calc(100% - var(--s-4));
+  padding: var(--s-1) var(--s-3);
+  border-radius: var(--r-pill);
+  background: var(--veil);
+  color: var(--c-paper);
+  font-size: var(--t-small);
+  font-weight: var(--w-label);
+  line-height: var(--l-label);
   text-align: center;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, var(--s-1));
+  transition:
+    opacity 0.18s,
+    transform 0.18s var(--ease);
 }
 #hint.show {
   opacity: 1;
+  transform: translate(-50%, 0);
 }
+
+/* -------------------------------------------------------------------- tray */
+
 #bottom {
-  flex: none;
-  padding: 6px var(--space-sm) var(--space-sm);
-  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
-  border-top: var(--stroke-ui) solid var(--hairline);
+  position: relative;
+  z-index: 3;
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-2) calc(var(--s-2) + env(safe-area-inset-bottom, 0px));
+  background: var(--c-surface-raised);
+  border-top: var(--stroke) solid var(--c-ink);
 }
+
 #elixirRow {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-sm);
-  margin-bottom: 6px;
+  gap: var(--s-2);
 }
-#elixirNum {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, var(--elixir-lite), var(--elixir) 55%, var(--elixir-deep) 100%);
-  border: var(--stroke-ui-heavy) solid #fff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+
+/* Elixir gem: an ink-edged hexagon with a bevelled rim (embossed). Shared by the meter and card costs. */
+#elixirNum,
+.cost {
   display: grid;
   place-items: center;
-  font-family: var(--font-ui);
-  font-weight: 800;
-  font-size: 18px;
-  font-variant-numeric: tabular-nums;
-  flex: none;
-  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4);
+  width: var(--gem, var(--z-gem));
+  height: calc(var(--gem, var(--z-gem)) * 1.12);
+  clip-path: var(--hex);
+  isolation: isolate;
+  background: var(--c-ink);
+  color: var(--c-paper);
+  font-size: var(--t-body);
+  font-weight: var(--w-numeral);
+  line-height: var(--l-numeral);
+}
+#elixirNum::before,
+#elixirNum::after,
+.cost::before,
+.cost::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  clip-path: var(--hex);
+}
+#elixirNum::before,
+.cost::before {
+  inset: var(--stroke-hair);
+  background: linear-gradient(155deg, var(--c-elixir-lite) 0%, var(--c-elixir) 48%, var(--c-elixir-deep) 100%);
+}
+#elixirNum::after,
+.cost::after {
+  inset: var(--stroke-heavy);
+  background: var(--c-elixir);
+}
+#elixirNum {
+  --gem: var(--s-7);
+  position: relative;
+  font-size: var(--t-lead);
 }
 #elixirNum.bump {
-  animation: bump 0.25s;
+  animation: bump 0.22s var(--ease);
 }
+
+/* The meter is a channel cut into the tray (debossed): dark lip above, light lip below. */
 #elixirBar {
   position: relative;
-  flex: 1;
-  height: 20px;
-  border-radius: 12px;
-  background: #0a0c14;
-  border: var(--stroke-ui) solid rgba(255, 255, 255, 0.28);
+  height: var(--z-elixir-bar);
+  border-radius: var(--r-sm);
+  background: var(--c-ink);
+  box-shadow:
+    inset 0 var(--stroke) 0 var(--shade),
+    0 var(--stroke-hair) 0 var(--rule);
   overflow: hidden;
 }
 #elixirFill {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 50%;
-  background: linear-gradient(180deg, var(--elixir-lite), var(--elixir) 55%, var(--elixir-deep));
-  border-radius: 10px;
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.28);
-}
-#elixirBar.double #elixirFill {
-  background: linear-gradient(180deg, var(--crown), var(--spell) 60%, #c46818);
-}
-#elixirBar.full #elixirFill {
-  animation: glow 0.8s infinite alternate;
+  inset: var(--stroke) auto var(--stroke) 0;
+  width: 0;
+  background: linear-gradient(var(--c-elixir-lite) 0 24%, var(--c-elixir) 24% 76%, var(--c-elixir-deep) 76%);
 }
 #elixirCost {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.55) 0 4px, rgba(255, 255, 255, 0.15) 4px 8px);
+  inset: var(--stroke) auto var(--stroke) 0;
+  background: repeating-linear-gradient(
+    115deg,
+    var(--c-paper) 0 var(--s-1),
+    color-mix(in srgb, var(--c-paper) 55%, transparent) var(--s-1) var(--s-2)
+  );
   opacity: 0;
+  transition: opacity 0.12s;
 }
 #elixirTicks {
   position: absolute;
   inset: 0;
-  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), rgba(0, 0, 0, 0.45) calc(10% - 2px) 10%);
-  pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - var(--stroke)), var(--c-ink) calc(10% - var(--stroke)) 10%);
 }
 #elixirX2 {
   position: absolute;
-  right: 8px;
-  top: 0;
-  font-size: 12px;
-  font-weight: 800;
-  line-height: 16px;
-  color: #fff;
+  top: 50%;
+  right: var(--s-1);
+  padding: 0 var(--s-1);
+  border-radius: var(--r-sm);
+  background: var(--c-crown);
+  color: var(--c-ink);
+  font-size: var(--t-label);
+  font-weight: var(--w-numeral);
+  line-height: var(--l-body);
   opacity: 0;
-  text-shadow: 0 1px 0 #000;
+  transform: translateY(-50%);
+  transition: opacity 0.2s;
 }
 #elixirBar.double #elixirX2 {
   opacity: 1;
 }
-#elixirBar.shake {
-  animation: shake 0.3s;
+#elixirBar.full #elixirFill {
+  animation: pulse 0.9s ease-in-out infinite alternate;
 }
+#elixirBar.shake {
+  animation: deny 0.3s;
+}
+
 #handRow {
-  display: flex;
-  align-items: stretch;
-  gap: var(--space-sm);
+  display: grid;
+  grid-template-columns: var(--z-card-mini) minmax(0, 1fr);
+  align-items: end;
+  gap: var(--s-2);
 }
 #nextWrap {
-  width: 50px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
+  display: grid;
+  justify-items: center;
+  gap: var(--half);
 }
 #nextWrap small {
-  font-family: var(--font-display);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: var(--mute);
+  font-size: var(--t-micro);
+  font-weight: var(--w-label);
+  letter-spacing: var(--k-label);
+  line-height: var(--l-label);
+  color: var(--c-mute);
 }
 #hand {
-  flex: 1;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-2);
 }
+
+/* ------------------------------------------------------------------- cards */
+
+/*
+ * One card component everywhere (hand, next, deck, Card Dex): an ink frame, a
+ * foil hairline, a pale art window tinted by card kind, and an ink name plate.
+ * The window is pale for the same reason the arena floor is — the ink-contoured
+ * figure sits on it exactly as it does on the board.
+ */
 .card {
+  --window: var(--c-floor);
   position: relative;
-  border-radius: var(--radius-card);
-  background: linear-gradient(180deg, var(--surface-card-hi), var(--surface-card));
-  border: var(--stroke-ui) solid rgba(255, 255, 255, 0.22);
-  box-shadow:
-    0 3px 0 rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: var(--z-card);
+  padding: var(--stroke);
+  border-radius: var(--r-md);
+  background: var(--c-ink);
   touch-action: none;
-  transition:
-    transform 0.12s,
-    filter 0.2s,
-    box-shadow 0.12s;
+  transition: transform 0.14s var(--ease);
 }
-#hand .card {
-  height: var(--card-h);
-  padding-top: 14px;
-  cursor: grab;
+.card[data-kind='building'] {
+  --window: color-mix(in srgb, var(--c-jade-lite) 46%, var(--c-paper));
 }
-.card canvas {
+.card[data-kind='spell'] {
+  --window: var(--c-spell-core);
+}
+.card::after {
+  content: '';
+  position: absolute;
+  inset: var(--stroke);
+  padding: var(--stroke-hair);
+  border-radius: calc(var(--r-md) - var(--stroke));
+  background: var(--foil);
+  -webkit-mask:
+    linear-gradient(var(--c-ink) 0 0) content-box,
+    linear-gradient(var(--c-ink) 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(var(--c-ink) 0 0) content-box exclude,
+    linear-gradient(var(--c-ink) 0 0);
+  pointer-events: none;
+}
+.card .art {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: calc(var(--r-md) - var(--stroke)) calc(var(--r-md) - var(--stroke)) 0 0;
+  background: var(--window);
+}
+.card.plain .art {
+  border-radius: calc(var(--r-md) - var(--stroke));
+}
+.card .art canvas {
+  display: block;
   pointer-events: none;
 }
 .card .nm {
-  font-family: var(--font-ui);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  margin-top: 1px;
-  text-shadow: 0 1px 0 #000;
+  padding: var(--s-1) var(--half);
+  border-radius: 0 0 calc(var(--r-md) - var(--stroke)) calc(var(--r-md) - var(--stroke));
+  background: var(--c-surface-card);
+  color: var(--c-paper);
+  font-size: var(--t-micro);
+  font-weight: var(--w-label);
+  font-stretch: var(--wdth-label);
+  letter-spacing: var(--k-label);
+  line-height: var(--l-label);
+  text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .card .cost {
   position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, var(--elixir-lite), var(--elixir) 60%, var(--elixir-deep));
-  border: var(--stroke-ui) solid #fff;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-ui);
-  font-weight: 800;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
-}
-.card .meter {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 0%;
-  background: rgba(10, 12, 20, 0.62);
-  top: 0;
-  transform-origin: top;
-  pointer-events: none;
-}
-.card.poor {
-  filter: saturate(0.55) brightness(0.82);
-}
-.card.sel {
-  transform: translateY(-10px) scale(1.04);
-  border-color: var(--crown);
-  box-shadow:
-    0 0 14px rgba(212, 168, 75, 0.55),
-    0 3px 0 rgba(0, 0, 0, 0.45);
-}
-.card.drag {
-  transform: translateY(-6px) scale(1.04);
-  border-color: #fff;
-  opacity: 0.75;
-}
-.card.deal {
-  animation: deal 0.3s ease-out;
-}
-.card.deny {
-  animation: shake 0.3s;
+  z-index: 1;
+  top: calc(var(--s-1) * -1);
+  left: calc(var(--s-1) * -1);
 }
 .card.mini {
-  width: 44px;
-  height: 52px;
-  border-radius: 9px;
-  opacity: 0.9;
+  width: var(--z-card-mini);
+  height: calc(var(--z-card-mini) + var(--s-2));
 }
-.card.mini .nm,
 .card.mini .cost {
-  display: none;
+  --gem: var(--s-5);
+  font-size: var(--t-label);
 }
-.screen {
+
+/* Not enough elixir yet: the figure greys, a curtain lifts as elixir arrives. */
+.card .meter {
   position: absolute;
+  top: var(--stroke);
+  left: var(--stroke);
+  right: var(--stroke);
+  height: 0;
+  max-height: calc(100% - var(--stroke) * 2);
+  border-radius: calc(var(--r-md) - var(--stroke)) calc(var(--r-md) - var(--stroke)) 0 0;
+  background: var(--shade);
+  pointer-events: none;
+  transition: height 0.1s linear;
+}
+.card.poor .art canvas {
+  filter: grayscale(0.85);
+}
+.card.poor .cost,
+.card.poor::after {
+  filter: grayscale(0.8) brightness(0.8);
+}
+
+#hand .card {
+  cursor: pointer;
+}
+#hand .card.sel {
+  transform: translateY(calc(var(--s-2) * -1));
+}
+#hand .card.sel::after,
+.card.dexSel::after {
+  padding: var(--stroke-heavy);
+}
+#hand .card.drag {
+  opacity: 0.4;
+}
+#hand .card.deal {
+  animation: deal 0.26s var(--ease);
+}
+#hand .card.deny {
+  animation: deny 0.3s;
+}
+
+/* ----------------------------------------------------------------- buttons */
+
+/* Primary action: an embossed foil plate with the display face set in ink. */
+.big {
+  width: 100%;
+  min-height: var(--s-14);
+  padding: var(--s-2) var(--s-6) var(--s-3);
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--foil);
+  box-shadow:
+    inset 0 var(--stroke) 0 var(--glint),
+    inset 0 calc(var(--stroke-heavy) * -1) 0 var(--c-crown-deep),
+    0 0 0 var(--stroke) var(--c-ink);
+  color: var(--c-ink);
+  font-family: var(--font-display);
+  font-size: var(--t-h2);
+  font-weight: var(--w-display-heavy);
+  letter-spacing: var(--k-display);
+  line-height: var(--l-numeral);
+  cursor: pointer;
+  transition: transform 0.08s;
+}
+.big:active {
+  transform: translateY(var(--stroke));
+  box-shadow:
+    inset 0 var(--stroke) 0 var(--c-crown-deep),
+    0 0 0 var(--stroke) var(--c-ink);
+}
+
+.ghost {
+  min-height: var(--s-10);
+  padding: var(--s-2) var(--s-4);
+  border: var(--stroke) solid var(--c-surface-card-hi);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--c-paper);
+  font-size: var(--t-body);
+  font-weight: var(--w-label);
+  line-height: var(--l-label);
+  cursor: pointer;
+}
+.ghost:active {
+  background: var(--c-surface-card);
+}
+
+/* ----------------------------------------------------------------- screens */
+
+.screen {
+  position: fixed;
   inset: 0;
+  z-index: 10;
   display: none;
-  align-items: center;
-  justify-content: center;
-  z-index: 20;
-  text-align: center;
 }
 .screen.show {
-  display: flex;
+  display: grid;
 }
-#menu {
-  background: var(--surface);
-  overflow: hidden;
+
+/* Menu: the board in the abstract — the enemy's colour across the top, your own ground underfoot. */
+#menu,
+#dex {
+  overflow: hidden auto;
+  touch-action: pan-y;
+  background: var(--c-surface);
 }
 .menuBg {
-  position: absolute;
-  inset: -20%;
+  position: fixed;
+  inset: 0;
   background:
-    radial-gradient(circle at 28% 22%, rgba(47, 111, 143, 0.38), transparent 48%),
-    radial-gradient(circle at 78% 72%, rgba(196, 92, 74, 0.3), transparent 46%),
-    var(--surface);
-  animation: drift 14s ease-in-out infinite alternate;
+    linear-gradient(
+      174deg,
+      color-mix(in srgb, var(--c-team-enemy) 78%, var(--c-ink)) 0 calc(11% - var(--stroke-hair)),
+      var(--c-crown) calc(11% - var(--stroke-hair)) 11%,
+      transparent 11%
+    ),
+    var(--c-surface);
 }
 .menuBody {
+  --foot: calc(var(--s-6) + env(safe-area-inset-bottom, 0px));
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  padding: var(--space-xl) var(--space-lg);
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: var(--s-5);
   width: 100%;
-  max-width: 420px;
-  box-sizing: border-box;
-  overflow-x: hidden;
+  max-width: var(--z-column);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: var(--s-12) var(--s-5) var(--foot);
+}
+/* Your deck stands on your colour: a full-width field with a slanted, foil-edged top. */
+.menuDeck {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: start;
+  gap: var(--s-4);
+  padding-top: var(--s-10);
+}
+.menuDeck::before,
+.menuDeck::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: calc(var(--foot) * -1);
+  left: 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+  clip-path: polygon(0 var(--s-6), 100% 0, 100% 100%, 0 100%);
+}
+.menuDeck::before {
+  z-index: -2;
+  background: var(--c-crown);
+}
+.menuDeck::after {
+  z-index: -1;
+  top: var(--stroke-hair);
+  background: var(--c-team-player-dark);
 }
 .logo {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
+  display: grid;
+  justify-items: center;
+  text-align: center;
 }
 .logoCrown {
-  width: 64px;
-  height: 52px;
-  flex: none;
-  stroke: var(--ink);
-  stroke-width: 0.14;
+  width: var(--s-16);
+  height: var(--s-12);
+  fill: var(--c-crown);
+  stroke: var(--c-ink);
+  stroke-width: 0.16;
   stroke-linejoin: round;
-  filter: drop-shadow(0 4px 0 var(--crown-deep));
-  animation: float 2.4s ease-in-out infinite;
+  paint-order: stroke;
 }
-.logoCrown path {
-  fill: var(--crown);
-}
-h1 {
-  margin: 0;
+.logo h1 {
+  margin-top: var(--s-1);
   font-family: var(--font-display);
-  font-size: clamp(36px, 12cqi, 50px);
-  line-height: 0.9;
-  letter-spacing: clamp(0.02em, 0.4cqi, 0.06em);
-  font-weight: 800;
-  text-align: left;
-  max-width: 100%;
-  text-shadow:
-    0 4px 0 var(--ink),
-    0 0 24px rgba(47, 111, 143, 0.55);
+  font-size: var(--t-title);
+  font-weight: var(--w-display-heavy);
+  letter-spacing: var(--k-display);
+  line-height: var(--l-display);
+  white-space: nowrap;
 }
 .tag {
-  margin: 0;
-  color: #c5cad8;
-  font-size: 15px;
-  letter-spacing: 0.01em;
+  margin-top: var(--s-2);
+  font-size: var(--t-lead);
+  color: var(--c-paper-dim);
 }
-.how {
-  margin: 0;
-  color: var(--mute);
-  font-size: clamp(12px, 3.4cqi, 13px);
-  max-width: min(300px, 100%);
-  padding: 0 var(--space-sm);
-  box-sizing: border-box;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
+
 .skillPanel {
-  width: 100%;
-  max-width: 300px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  align-items: stretch;
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--c-surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--c-surface-card-hi);
 }
-.skillLabel {
-  font-size: 14px;
-  color: #c5cad8;
-  text-align: center;
-  letter-spacing: 0.02em;
+.skillRow {
+  display: grid;
+  grid-template-columns: calc(var(--s-16) * 2) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--t-small);
+  font-weight: var(--w-label);
+  color: var(--c-paper-dim);
 }
-.skillLabel b {
-  color: var(--crown);
-  font-size: 18px;
-  font-variant-numeric: tabular-nums;
+.skillRow b {
+  justify-self: end;
+  font-size: var(--t-h3);
+  font-weight: var(--w-numeral);
+  line-height: var(--l-numeral);
+  color: var(--c-paper);
 }
 .skillBar {
-  height: 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
+  height: var(--s-2);
+  border-radius: var(--r-pill);
+  background: var(--c-ink);
   overflow: hidden;
-  border: 1px solid var(--hairline);
 }
 #skillFill {
+  width: 50%;
   height: 100%;
-  width: 40%;
-  background: linear-gradient(90deg, var(--team-player), var(--crown));
-  border-radius: 999px;
-  transition: width 0.45s ease;
+  background: var(--c-team-enemy);
+  transition: width 0.4s var(--ease);
 }
 .skillHint {
-  margin: 0;
-  font-size: clamp(11px, 3.2cqi, 12px);
-  color: var(--mute);
-  text-align: center;
-  line-height: 1.3;
-  max-width: 100%;
-  padding: 0 var(--space-sm);
-  box-sizing: border-box;
-  overflow-wrap: anywhere;
+  font-size: var(--t-small);
+  color: var(--c-mute);
 }
-.resSkill {
+
+.deckHead {
   display: flex;
-  gap: 18px;
-  justify-content: center;
-  font-size: 13px;
-  color: #c5cad8;
-  margin: 4px 0 10px;
+  align-items: center;
+  justify-content: space-between;
 }
-.resSkill b {
-  display: block;
-  color: var(--crown);
-  font-size: 16px;
-  margin-bottom: 2px;
+.deckHead h2,
+.dexLists h3 {
+  font-size: var(--t-lead);
+  font-weight: var(--w-numeral);
+  line-height: var(--l-label);
 }
-.seg {
-  display: none;
+.dexLists h3 small {
+  margin-left: var(--s-1);
+  font-size: var(--t-small);
+  font-weight: var(--w-body);
+  color: var(--c-paper-dim);
 }
-button.big {
-  font-family: var(--font-display);
-  font-size: clamp(20px, 6.2cqi, 26px);
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: #fff;
-  border: var(--stroke-ui-heavy) solid #fff;
-  border-radius: 16px;
-  padding: 14px clamp(28px, 10cqi, 54px);
-  max-width: calc(100% - 24px);
-  box-sizing: border-box;
-  background: linear-gradient(180deg, var(--team-player-lite, #4a91b0), var(--team-player));
-  background: linear-gradient(180deg, #4a91b0, var(--team-player));
-  box-shadow:
-    0 6px 0 var(--team-player-dark),
-    0 10px 24px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
-  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.3);
-}
-button.big:active {
-  transform: translateY(4px);
-  box-shadow: 0 2px 0 var(--team-player-dark);
-}
-button.ghost {
-  font-family: var(--font-ui);
-  background: none;
-  border: none;
-  color: #c5cad8;
-  font-size: 17px;
-  font-weight: 700;
-  padding: 10px 20px;
-  cursor: pointer;
-}
-#deckPreview {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  width: 100%;
-  max-width: 320px;
-}
-#deckPreview .card {
-  height: 62px;
-  padding-top: 8px;
-  box-shadow: none;
-}
-#deckPreview .card .nm {
-  display: none;
-}
-#deckPreview .card .cost {
-  width: 18px;
-  height: 18px;
-  font-size: 10px;
-}
-#dex {
-  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
-  overflow-y: auto;
-  touch-action: pan-y;
-}
-.dexBody {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-  width: 100%;
-  max-width: 360px;
-  margin: 0 auto;
-  padding: 18px 14px 28px;
-}
-.dexBody h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-align: center;
-}
-.dexBody h3 {
-  margin: 8px 0 0;
-  font-family: var(--font-display);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--crown);
-}
-.dexBody h3 small {
-  color: var(--mute);
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
-  font-family: var(--font-ui);
-}
-.dexHint {
-  margin: 0;
-  text-align: center;
-  color: #c5cad8;
-  font-size: 13px;
-  line-height: 1.35;
-  min-height: 2.6em;
-}
+#deckPreview,
 .dexGrid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-sm);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-3) var(--s-2);
+  padding-top: var(--s-1);
 }
+#deckPreview .card,
 .dexGrid .card {
-  height: 88px;
+  height: calc(var(--z-card) - var(--s-3));
+}
+.how {
+  font-size: var(--t-small);
+  color: var(--c-paper-dim);
+}
+
+/* ---------------------------------------------------------------- Card Dex */
+
+.dexBody {
+  display: grid;
+  align-content: start;
+  gap: var(--s-4);
+  width: 100%;
+  max-width: var(--z-column);
+  margin: 0 auto;
+  padding: var(--s-6) var(--s-5) 0;
+}
+.dexHead h2 {
+  font-family: var(--font-display);
+  font-size: var(--t-h2);
+  font-weight: var(--w-display-heavy);
+  letter-spacing: var(--k-display);
+  line-height: var(--l-banner);
+}
+.dexHint {
+  margin-top: var(--s-1);
+  font-size: var(--t-small);
+  color: var(--c-paper-dim);
+}
+
+.dexDetail {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-4);
+  min-height: calc(var(--z-card) + var(--s-8));
+  padding: var(--s-4) var(--s-4) var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--c-surface-raised);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--c-surface-card-hi);
+}
+.dexDetail .card {
+  width: var(--z-card);
+  height: var(--z-card);
+  cursor: default;
+}
+.dexInfo {
+  display: grid;
+  gap: var(--s-1);
+}
+.dexName {
+  font-family: var(--font-display);
+  font-size: var(--t-h2);
+  font-weight: var(--w-display);
+  letter-spacing: var(--k-display);
+  line-height: var(--l-banner);
+}
+.dexMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+.chip {
+  padding: var(--half) var(--s-2);
+  border-radius: var(--r-pill);
+  background: var(--c-surface-card);
+  color: var(--c-paper-dim);
+  font-size: var(--t-label);
+  font-weight: var(--w-label);
+  line-height: var(--l-body);
+}
+.chip.kind {
+  background: var(--c-paper);
+  color: var(--c-ink);
+}
+.chip.price {
+  background: var(--c-elixir);
+  color: var(--c-paper);
+}
+.dexBlurb {
+  font-size: var(--t-body);
+  color: var(--c-paper);
+}
+.dexEmpty {
+  grid-column: 1 / -1;
+  font-size: var(--t-body);
+  color: var(--c-paper-dim);
+  text-align: center;
+}
+
+.dexLists {
+  display: grid;
+  gap: var(--s-2);
+}
+.dexLists h3:not(:first-child) {
+  margin-top: var(--s-2);
+}
+.dexCard {
   cursor: pointer;
 }
-.dexGrid .card .nm {
-  font-size: 10px;
-}
-.dexCard.inDeck {
-  opacity: 0.45;
+.dexCard.inDeck .art,
+.dexCard.inDeck .nm {
+  opacity: 0.38;
 }
 .dexCard.dexSel {
-  outline: 3px solid var(--crown);
-  outline-offset: 2px;
-  transform: translateY(-2px);
+  transform: translateY(calc(var(--s-1) * -1));
 }
+/* Actions stay in reach while the lists scroll. */
 .dexActions {
-  display: flex;
-  flex-direction: column;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
-  margin-top: 8px;
+  gap: var(--s-3);
+  margin: 0 calc(var(--s-5) * -1);
+  padding: var(--s-3) var(--s-5) calc(var(--s-4) + env(safe-area-inset-bottom, 0px));
+  background: var(--c-surface);
+  border-top: var(--stroke-hair) solid var(--c-surface-card-hi);
 }
+.dexActions .ghost {
+  min-height: var(--s-14);
+}
+
+/* --------------------------------------------------------- result and pause */
+
 #result,
 #pause {
-  background: rgba(12, 14, 22, 0.8);
-  backdrop-filter: blur(4px);
+  place-items: center;
+  padding: var(--s-4);
+  background: color-mix(in srgb, var(--c-ink) 72%, transparent);
 }
 .resBody {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
+  display: grid;
+  justify-items: center;
+  gap: var(--s-4);
   width: 100%;
-  max-width: 100%;
-  padding: var(--space-xl) var(--space-md);
-  box-sizing: border-box;
-  overflow-x: hidden;
-  animation: pop 0.5s cubic-bezier(0.2, 1.5, 0.4, 1);
+  max-width: calc(var(--z-column) - var(--s-16) * 2);
+  padding: var(--s-6) var(--s-5) var(--s-5);
+  border-radius: var(--r-lg);
+  background: var(--c-surface-raised);
+  box-shadow:
+    0 0 0 var(--stroke) var(--c-ink),
+    inset 0 0 0 var(--stroke-hair) var(--c-surface-card-hi);
 }
 #resTitle,
 #pauseTitle {
-  font-family: var(--font-display);
-  font-size: clamp(30px, 10.5cqi, 52px);
-  font-weight: 800;
-  letter-spacing: 0.015em;
-  line-height: 0.95;
   max-width: 100%;
-  width: 100%;
-  padding: 0 var(--space-xs);
-  box-sizing: border-box;
-  text-align: center;
+  font-family: var(--font-display);
+  font-size: min(var(--t-victory), 15vw);
+  font-weight: var(--w-display-heavy);
+  letter-spacing: var(--k-banner);
+  line-height: var(--l-display);
   white-space: nowrap;
-  overflow: hidden;
-  text-shadow:
-    0 5px 0 var(--ink),
-    0 0 30px currentColor;
 }
+#pauseTitle {
+  font-size: var(--t-h2);
+  line-height: var(--l-banner);
+}
+/* The one place the foil runs through the type itself. */
 #resTitle.win {
-  color: var(--victory);
+  background: var(--foil);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 #resTitle.lose {
-  color: var(--defeat);
+  color: var(--c-team-enemy-ui);
 }
-#resTitle.draw {
-  color: #c5cad8;
-}
+
 #resCrowns {
-  display: flex;
-  gap: 26px;
-  align-items: center;
-  font-size: 14px;
-  font-weight: 800;
-  color: #c5cad8;
+  display: grid;
+  gap: var(--s-2);
 }
 .rc {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: var(--s-12) auto;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-3);
 }
-.rc .slots {
+.rc > span {
+  font-size: var(--t-small);
+  font-weight: var(--w-label);
+  color: var(--c-paper-dim);
+  text-align: right;
+}
+.slots {
   display: flex;
-  gap: 4px;
+  gap: var(--s-2);
 }
-.rc svg {
-  width: 40px;
-  height: 32px;
-  stroke: var(--ink);
+.slots svg {
+  width: var(--s-10);
+  height: var(--s-8);
+  fill: var(--c-surface-card-hi);
+}
+.slots svg.on {
+  stroke: var(--c-ink);
   stroke-width: 0.14;
   stroke-linejoin: round;
+  paint-order: stroke;
+  animation: crownIn 0.4s var(--ease) both;
 }
-.rc svg path {
-  fill: var(--ink-soft);
+.rc.me .on {
+  fill: var(--c-crown);
 }
-.rc.me svg.on path {
-  fill: var(--crown);
-  animation: crownpop 0.6s ease-out backwards;
+.rc.foe .on {
+  fill: var(--c-team-enemy);
 }
-.rc.foe svg.on path {
-  fill: var(--defeat);
-  animation: crownpop 0.6s ease-out backwards;
-}
-#resStats {
+
+#resStats,
+.resSkill {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: var(--space-sm);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--s-2);
   width: 100%;
-  max-width: 330px;
 }
-#resStats div {
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  padding: 8px 4px;
-  font-size: 11px;
-  color: var(--mute);
-  font-weight: 700;
+.resSkill:empty {
+  display: none;
 }
-#resStats b {
-  display: block;
-  font-size: 20px;
-  font-family: var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  color: #fff;
+.stat {
+  display: grid;
+  align-content: start;
+  gap: var(--half);
+  padding: var(--s-2) var(--s-1);
+  border-radius: var(--r-sm);
+  background: var(--c-surface-card);
+  text-align: center;
 }
-@keyframes crownpop {
-  0% {
-    transform: scale(0.2) rotate(-20deg);
+.stat b {
+  font-size: var(--t-h3);
+  font-weight: var(--w-numeral);
+  letter-spacing: var(--k-numeral);
+  line-height: var(--l-numeral);
+}
+.stat span {
+  font-size: var(--t-label);
+  font-weight: var(--w-label);
+  line-height: var(--l-label);
+  color: var(--c-paper-dim);
+}
+.stat em {
+  margin-left: var(--half);
+  font-size: var(--t-small);
+  font-style: normal;
+  color: var(--c-paper-dim);
+}
+.stat em.up {
+  color: var(--c-jade-lite);
+}
+.stat em.down {
+  color: var(--c-team-enemy-ui);
+}
+.resBody .ghost {
+  width: 100%;
+}
+
+/* ------------------------------------------------- short phones (stack only) */
+
+/* Give the board the height back: a slimmer scoreboard and hand, the full arena always in view. */
+@media (max-height: 700px) and (max-width: 899px) {
+  #app {
+    grid-template-rows: var(--z-hud-compact) minmax(0, 1fr) auto;
   }
-  60% {
-    transform: scale(1.5) rotate(8deg);
-  }
-  100% {
-    transform: scale(1);
+  #hand .card {
+    height: var(--z-card-compact);
   }
 }
+
+/* ------------------------------------------------------------ rail (desktop) */
+
+@media (min-width: 900px) and (min-aspect-ratio: 5/4) {
+  #app {
+    --layout: rail;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: var(--s-8);
+    width: 100%;
+    max-width: none;
+    padding: var(--s-4);
+  }
+
+  /* Left rail: the enemy's score beside their end, the clock on the river, yours beside your end. */
+  #top {
+    justify-self: end;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr) auto;
+    justify-items: end;
+    width: var(--z-rail);
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .side {
+    gap: var(--s-2);
+    height: var(--z-chip-rail);
+    padding: 0 var(--s-3);
+    border-radius: var(--r-md);
+    font-size: var(--t-h2);
+  }
+  .side.foe {
+    grid-area: 1 / 1;
+    justify-self: end;
+  }
+  .side.me {
+    grid-area: 5 / 1;
+    justify-self: end;
+  }
+  .side .who {
+    display: inline;
+    margin-right: var(--s-1);
+    font-size: var(--t-small);
+    font-weight: var(--w-label);
+  }
+  .crownico {
+    width: var(--s-7);
+    height: var(--s-5);
+  }
+  #clock {
+    grid-area: 3 / 1;
+    justify-items: end;
+  }
+  #time,
+  #clock.phase #time {
+    font-size: var(--t-clock);
+  }
+  #phaseLabel {
+    margin-top: var(--s-1);
+    font-size: var(--t-small);
+  }
+  #topBtns {
+    position: fixed;
+    top: var(--s-4);
+    right: var(--s-4);
+    display: flex;
+    gap: var(--s-1);
+  }
+  .icon:hover {
+    background: var(--c-surface-card);
+    color: var(--c-paper);
+  }
+
+  #arenaWrap {
+    overflow: visible;
+    background: none;
+  }
+  #arena {
+    border-radius: var(--r-md);
+  }
+
+  /* Right rail: the hand sits by your half of the board. */
+  #bottom {
+    align-self: end;
+    justify-self: start;
+    gap: var(--s-3);
+    width: var(--z-rail-hand);
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  #elixirRow {
+    order: 2;
+  }
+  #handRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-3);
+  }
+  #nextWrap {
+    grid-auto-flow: column;
+    align-items: center;
+    justify-content: start;
+    gap: var(--s-3);
+  }
+  #nextWrap small {
+    font-size: var(--t-small);
+  }
+  #hand {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-3);
+  }
+  #hand .card {
+    height: var(--z-card-rail);
+  }
+  #hand .card .nm {
+    padding: var(--s-1) var(--s-1);
+    font-size: var(--t-small);
+  }
+  #hand .card:hover {
+    transform: translateY(calc(var(--s-1) * -1));
+  }
+  #hand .card.sel {
+    transform: translateY(calc(var(--s-2) * -1));
+  }
+
+  .menuBody {
+    padding-top: var(--s-16);
+  }
+  .dexBody {
+    grid-template-columns: minmax(0, 1fr) calc(var(--z-rail-hand) + var(--s-12));
+    column-gap: var(--s-8);
+    max-width: calc(var(--z-column) * 1.75);
+    padding-top: var(--s-12);
+  }
+  .dexHead,
+  .dexActions {
+    grid-column: 1 / -1;
+  }
+  .dexLists {
+    grid-area: 2 / 1;
+  }
+  .dexDetail {
+    grid-area: 2 / 2;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    align-self: start;
+    padding: var(--s-4);
+  }
+  .dexActions {
+    grid-template-columns: calc(var(--z-rail-hand)) auto;
+    justify-content: start;
+  }
+}
+
+/* ------------------------------------------------------------------ motion */
+
 @keyframes banner {
   0% {
     opacity: 0;
-    transform: translateY(-50%) scale(0.55);
+    clip-path: inset(50% 0);
   }
-  12% {
+  9% {
     opacity: 1;
-    transform: translateY(-50%) scale(1.04);
+    clip-path: inset(0);
   }
-  22% {
-    transform: translateY(-50%) scale(1);
-  }
-  80% {
+  82% {
     opacity: 1;
-    transform: translateY(-50%) scale(1);
+    clip-path: inset(0);
   }
   100% {
     opacity: 0;
-    transform: translateY(-62%) scale(1);
-  }
-}
-@keyframes pulse {
-  50% {
-    transform: scale(1.15);
-  }
-}
-@keyframes bump {
-  50% {
-    transform: scale(1.25);
-  }
-}
-@keyframes shake {
-  20% {
-    transform: translateX(-5px);
-  }
-  40% {
-    transform: translateX(5px);
-  }
-  60% {
-    transform: translateX(-4px);
-  }
-  80% {
-    transform: translateX(3px);
+    clip-path: inset(0);
   }
 }
 @keyframes deal {
   from {
-    transform: translateY(26px) scale(0.85);
     opacity: 0;
+    transform: translateY(var(--s-4));
   }
 }
-@keyframes glow {
-  to {
-    filter: brightness(1.35);
+@keyframes deny {
+  25% {
+    transform: translateX(calc(var(--s-1) * -1));
+  }
+  75% {
+    transform: translateX(var(--s-1));
   }
 }
-@keyframes float {
+@keyframes bump {
   50% {
-    transform: translateY(-8px) rotate(4deg);
-  }
-}
-@keyframes drift {
-  to {
-    transform: translate(3%, 4%) scale(1.1);
+    transform: scale(1.18);
   }
 }
 @keyframes pop {
+  40% {
+    transform: scale(1.5);
+  }
+}
+@keyframes tick {
+  50% {
+    opacity: 0.55;
+  }
+}
+@keyframes pulse {
+  to {
+    filter: brightness(1.25);
+  }
+}
+@keyframes crownIn {
   from {
-    transform: scale(0.6);
     opacity: 0;
+    transform: scale(0.4);
   }
 }
 
-@media (min-width: 720px) {
-  #app {
-    max-width: 420px;
-    border-left: 1px solid var(--hairline);
-    border-right: 1px solid var(--hairline);
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .big,
+  #hint {
+    transition: none;
   }
-  #hand .card {
-    height: 100px;
+  #hand .card.deal,
+  #hand .card.deny,
+  #elixirBar.shake,
+  #elixirBar.full #elixirFill,
+  #elixirNum.bump,
+  .side b.pop,
+  #clock.urgent #time,
+  .slots svg.on {
+    animation: none;
   }
+  #banner.show {
+    animation-timing-function: step-end;
+  }
+}
+
+/* ------------------------------------------------------- living style guide */
+
+/* /style — the tokens and the game's own drawing code, laid out as a reference sheet. */
+.guide {
+  position: fixed;
+  inset: 0;
+  overflow: hidden auto;
+  touch-action: pan-y;
+  -webkit-user-select: text;
+  user-select: text;
+  padding: var(--s-8) var(--s-5) var(--s-16);
+  background: var(--c-surface);
+}
+.guide > * {
+  max-width: var(--z-guide);
+  margin-inline: auto;
+}
+.guide section {
+  margin-top: var(--s-12);
+}
+.guideHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-4);
+}
+.guideHead svg {
+  flex: none;
+  width: var(--s-14);
+  margin-top: var(--s-1);
+  fill: var(--c-crown);
+  stroke: var(--c-ink);
+  stroke-width: 0.12;
+  stroke-linejoin: round;
+}
+.guide h1,
+.guide h2,
+.guide h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: var(--w-display-heavy);
+  letter-spacing: var(--k-display);
+  line-height: var(--l-display);
+}
+.guide h1 {
+  font-size: var(--t-title);
+}
+.guide h2 {
+  padding-bottom: var(--s-2);
+  border-bottom: var(--stroke-hair) solid var(--rule);
+  font-size: var(--t-h2);
+}
+.guide h3 {
+  font-size: var(--t-h3);
+  font-weight: var(--w-display);
+}
+.guide p {
+  max-width: 68ch;
+  margin: var(--s-2) 0 0;
+  color: var(--c-paper-dim);
+}
+.guide code {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.guide b {
+  font-weight: var(--w-label);
+}
+
+.ladder {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-top: var(--s-4);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  box-shadow: 0 0 0 var(--stroke-hair) var(--rule);
+}
+.ladder > div {
+  display: grid;
+  gap: var(--s-1);
+  align-content: end;
+  min-height: var(--z-swatch);
+  padding: var(--s-3);
+  font-size: var(--t-small);
+  line-height: var(--l-label);
+}
+.ladder b {
+  font-size: var(--t-clock);
+  font-weight: var(--w-numeral);
+  line-height: var(--l-numeral);
+}
+
+.swatchGroup {
+  margin-top: var(--s-6);
+}
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--z-swatch), 1fr));
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+.swatch {
+  display: grid;
+  gap: var(--half);
+  font-size: var(--t-small);
+  line-height: var(--l-label);
+}
+.swatch i {
+  height: var(--s-12);
+  margin-bottom: var(--s-1);
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--rule);
+}
+.swatch code,
+.swatch span {
+  color: var(--c-mute);
+}
+
+.typeScale {
+  margin-top: var(--s-4);
+}
+.typeRow {
+  display: grid;
+  grid-template-columns: calc(var(--z-swatch) + var(--s-12)) minmax(0, 1fr);
+  gap: var(--s-4);
+  align-items: baseline;
+  padding: var(--s-3) 0;
+  border-bottom: var(--stroke-hair) solid var(--rule);
+}
+.typeRow span {
+  color: var(--c-mute);
+  font-size: var(--t-small);
+  line-height: var(--l-label);
+}
+.typeRow span b {
+  color: var(--c-paper);
+}
+.guide .typeRow p {
+  margin: 0;
+  color: var(--c-paper);
+  font-variant-numeric: tabular-nums;
+}
+
+.strokes {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-4);
+}
+.strokes > div {
+  display: grid;
+  grid-template-columns: var(--z-swatch) var(--z-swatch) minmax(0, 1fr);
+  gap: var(--s-4);
+  align-items: center;
+  font-size: var(--t-small);
+}
+.strokes i {
+  border-radius: var(--r-pill);
+}
+.strokes span {
+  color: var(--c-mute);
+}
+
+.roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--z-swatch) + var(--s-12)), 1fr));
+  gap: var(--s-3);
+  margin-top: var(--s-4);
+}
+.roster.towers {
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--z-swatch) * 2 + var(--s-6)), 1fr));
+}
+.roster figure {
+  margin: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--c-surface-raised);
+}
+.roster canvas {
+  display: block;
+  background: var(--c-floor);
+}
+.roster figcaption {
+  display: grid;
+  gap: var(--half);
+  padding: var(--s-2) var(--s-3) var(--s-3);
+  font-size: var(--t-small);
+  line-height: var(--l-label);
+}
+.roster figcaption span {
+  color: var(--c-mute);
+}
+
+.guideCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--s-16), var(--z-card)));
+  gap: var(--s-4) var(--s-3);
+  margin-top: var(--s-6);
+}
+.guideCards .card {
+  touch-action: pan-y;
 }
